@@ -79,6 +79,8 @@ pub const ISO8859 = enum {
         var result: std.ArrayListUnmanaged(u8) = .empty;
         errdefer result.deinit(allocator);
 
+        // Strict: malformed UTF-8 is refused, never decoded best-effort.
+        if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         var iter = std.unicode.Utf8Iterator{ .bytes = input, .i = 0 };
         while (iter.nextCodepoint()) |cp| {
             if (self.codepointToByte(cp)) |byte| {

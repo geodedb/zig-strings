@@ -57,8 +57,8 @@ pub fn getParagraphDirection(text: []const u8, default: Direction) Direction {
 
 /// Checks if text is purely left-to-right
 pub fn isLeftToRight(text: []const u8) bool {
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return false;
+    while (iter.next()) |cp| {
         const class = getBidiClass(cp);
         if (isRightToLeft(class)) {
             return false;
@@ -70,8 +70,8 @@ pub fn isLeftToRight(text: []const u8) bool {
 /// Checks if text is purely right-to-left
 pub fn isPureRightToLeft(text: []const u8) bool {
     var has_rtl = false;
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return false;
+    while (iter.next()) |cp| {
         const class = getBidiClass(cp);
         if (class == .L) {
             return false;
@@ -85,8 +85,8 @@ pub fn isPureRightToLeft(text: []const u8) bool {
 
 /// Checks if text contains any right-to-left characters
 pub fn containsRightToLeft(text: []const u8) bool {
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return true;
+    while (iter.next()) |cp| {
         if (isRightToLeft(getBidiClass(cp))) {
             return true;
         }
@@ -99,8 +99,8 @@ pub fn isBidirectional(text: []const u8) bool {
     var has_ltr = false;
     var has_rtl = false;
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return true;
+    while (iter.next()) |cp| {
         const class = getBidiClass(cp);
         if (class == .L) {
             has_ltr = true;
@@ -166,8 +166,8 @@ fn isSuspiciousBidiChar(cp: u21) bool {
 /// These characters can be used for text spoofing attacks such as
 /// "Trojan Source" (CVE-2021-42574) or homograph/filename manipulation.
 pub fn containsSuspiciousBidiChars(text: []const u8) bool {
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return true;
+    while (iter.next()) |cp| {
         if (isSuspiciousBidiChar(cp)) return true;
     }
     return false;
@@ -178,8 +178,8 @@ pub fn containsSuspiciousBidiChars(text: []const u8) bool {
 /// These characters are used in "Trojan Source" attacks (CVE-2021-42574)
 /// to make source code appear different from how it is compiled/interpreted.
 pub fn containsBidiOverrides(text: []const u8) bool {
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return true;
+    while (iter.next()) |cp| {
         if (isBidiOverride(cp)) return true;
     }
     return false;
@@ -196,9 +196,9 @@ pub fn stripBidiOverrides(allocator: std.mem.Allocator, text: []const u8) ![]u8 
     // Most characters are kept; pre-allocate for the full input length.
     try result.ensureTotalCapacity(allocator, text.len);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
+    var iter = try types.strict_utf8.Iterator.init(text);
     var prev_i: usize = 0;
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         if (isSuspiciousBidiChar(cp)) {
             // Append everything before this codepoint
             const cp_len = std.unicode.utf8CodepointSequenceLength(cp) catch 1;
@@ -248,12 +248,12 @@ pub fn detectRuns(allocator: std.mem.Allocator, text: []const u8) ![]BidiRun {
 
     if (text.len == 0) return runs.toOwnedSlice(allocator);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
+    var iter = try types.strict_utf8.Iterator.init(text);
     var run_start: usize = 0;
     var current_level: EmbeddingLevel = 0;
     var first = true;
 
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         const level = getImplicitLevel(cp);
 
         if (first) {

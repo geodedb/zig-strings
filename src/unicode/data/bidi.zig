@@ -1233,7 +1233,8 @@ pub fn getBidiClass(cp: Codepoint) BidiClass {
     const offset = @as(usize, cp & 0xFF);
     const stage2_idx = bidi_stage1[block] + offset;
     if (stage2_idx >= bidi_stage2.len) return .L;
-    return @enumFromInt(bidi_stage2[stage2_idx]);
+    // Never panic on an out-of-enum table value (fail to the UCD default).
+    return std.enums.fromInt(BidiClass, bidi_stage2[stage2_idx]) orelse .L;
 }
 
 /// Checks if a bidi class is a strong type (L, R, AL)
@@ -1248,8 +1249,8 @@ pub fn isRightToLeft(class: BidiClass) bool {
 
 /// Gets the base direction for a string (first strong character)
 pub fn getBaseDirection(text: []const u8) ?BidiClass {
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return null;
+    while (iter.next()) |cp| {
         const class = getBidiClass(cp);
         if (isStrong(class)) {
             return class;

@@ -711,6 +711,14 @@ pub fn build(b: *std.Build) void {
     test_integration_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "tests/vectors.zig", &strings_import)).step);
     test_integration_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "tests/acceptance.zig", &strings_import)).step);
 
+    // Strict UTF-8 at every text API (FREYA-1937): runs under plain `zig build test` too.
+    const strict_utf8_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/strict_utf8.zig", &strings_import));
+    test_integration_step.dependOn(&strict_utf8_run.step);
+    test_step.dependOn(&strict_utf8_run.step);
+    const fuzz_unicode_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/fuzz_unicode.zig", &strings_import));
+    test_integration_step.dependOn(&fuzz_unicode_run.step);
+    test_step.dependOn(&fuzz_unicode_run.step);
+
     // ============================================================
     // Comprehensive Tests
     // ============================================================

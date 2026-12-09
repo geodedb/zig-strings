@@ -27,7 +27,7 @@ pub const Codepoint = types.Codepoint;
 pub fn buildAsciiLookup(chars: []const u8) struct { table: [256]bool, all_ascii: bool } {
     var table = [_]bool{false} ** 256;
     var all_ascii = true;
-    var iter = utf8.iterator(chars);
+    var iter = utf8.iterator(chars) catch return .{ .table = [_]bool{false} ** 256, .all_ascii = true };
     while (iter.next()) |cp| {
         if (cp < 128) {
             table[@intCast(cp)] = true;
@@ -45,7 +45,7 @@ pub fn trim(str: []const u8) []const u8 {
 
 /// Trims whitespace from the left
 pub fn trimLeft(str: []const u8) []const u8 {
-    var iter = utf8.iterator(str);
+    var iter = utf8.iterator(str) catch return str;
 
     while (iter.nextWithIndex()) |result| {
         if (!categories.isWhitespace(result.cp)) {
@@ -58,7 +58,7 @@ pub fn trimLeft(str: []const u8) []const u8 {
 
 /// Trims whitespace from the right
 pub fn trimRight(str: []const u8) []const u8 {
-    var iter = iter_mod.codepointsReverse(str);
+    var iter = iter_mod.codepointsReverse(str) catch return str;
     var end = str.len;
 
     while (iter.next()) |cp| {
@@ -87,7 +87,7 @@ pub fn trimChars(str: []const u8, chars: []const u8) []const u8 {
 /// falling back to linear scan only for non-ASCII codepoints in the set.
 pub fn trimLeftChars(str: []const u8, chars: []const u8) []const u8 {
     const lookup = buildAsciiLookup(chars);
-    var iter = utf8.iterator(str);
+    var iter = utf8.iterator(str) catch return str;
 
     while (iter.nextWithIndex()) |result| {
         if (result.cp < 128) {
@@ -101,7 +101,7 @@ pub fn trimLeftChars(str: []const u8, chars: []const u8) []const u8 {
         } else {
             // Non-ASCII codepoint with non-ASCII chars in set: linear scan
             var found = false;
-            var char_iter = utf8.iterator(chars);
+            var char_iter: utf8.Iterator = .{ .bytes = chars, .index = 0 };
             while (char_iter.next()) |char_cp| {
                 if (result.cp == char_cp) {
                     found = true;
@@ -125,7 +125,7 @@ pub fn trimRightChars(str: []const u8, chars: []const u8) []const u8 {
 
     const lookup = buildAsciiLookup(chars);
     var end = str.len;
-    var iter = iter_mod.codepointsReverse(str);
+    var iter = iter_mod.codepointsReverse(str) catch return str;
 
     while (iter.next()) |cp| {
         const found = if (cp < 128)
@@ -136,7 +136,7 @@ pub fn trimRightChars(str: []const u8, chars: []const u8) []const u8 {
             false
         else blk: {
             // Non-ASCII codepoint with non-ASCII chars in set: linear scan
-            var char_iter = utf8.iterator(chars);
+            var char_iter: utf8.Iterator = .{ .bytes = chars, .index = 0 };
             while (char_iter.next()) |char_cp| {
                 if (cp == char_cp) break :blk true;
             }
@@ -160,7 +160,7 @@ pub fn trimRightChars(str: []const u8, chars: []const u8) []const u8 {
 
 /// Trims leading code points that satisfy the predicate.
 pub fn trimLeftFunc(str: []const u8, predicate: *const fn (Codepoint) bool) []const u8 {
-    var iter = utf8.iterator(str);
+    var iter = utf8.iterator(str) catch return str;
 
     while (iter.nextWithIndex()) |item| {
         if (!predicate(item.cp)) {
@@ -176,7 +176,7 @@ pub fn trimRightFunc(str: []const u8, predicate: *const fn (Codepoint) bool) []c
     if (str.len == 0) return str;
 
     var end = str.len;
-    var iter = iter_mod.codepointsReverse(str);
+    var iter = iter_mod.codepointsReverse(str) catch return str;
 
     while (iter.next()) |cp| {
         if (!predicate(cp)) {
@@ -233,8 +233,9 @@ pub fn trimSuffix(str: []const u8, suffix: []const u8) []const u8 {
 /// Uses a 256-element lookup table for O(1) ASCII membership testing,
 /// falling back to linear scan only for non-ASCII codepoints in the set.
 pub fn containsAny(str: []const u8, chars: []const u8) bool {
+    if (!utf8.isValid(chars)) return false;
     const lookup = buildAsciiLookup(chars);
-    var str_iter = utf8.iterator(str);
+    var str_iter = utf8.iterator(str) catch return false;
     while (str_iter.next()) |cp| {
         if (cp < 128) {
             // ASCII fast-path: O(1) lookup
@@ -243,7 +244,7 @@ pub fn containsAny(str: []const u8, chars: []const u8) bool {
             }
         } else if (!lookup.all_ascii) {
             // Non-ASCII codepoint with non-ASCII chars in set: linear scan
-            var char_iter = utf8.iterator(chars);
+            var char_iter: utf8.Iterator = .{ .bytes = chars, .index = 0 };
             while (char_iter.next()) |char_cp| {
                 if (cp == char_cp) {
                     return true;
@@ -257,7 +258,7 @@ pub fn containsAny(str: []const u8, chars: []const u8) bool {
 
 /// Checks if a string contains any code point satisfying the predicate.
 pub fn containsFunc(str: []const u8, predicate: *const fn (Codepoint) bool) bool {
-    var iter = utf8.iterator(str);
+    var iter = utf8.iterator(str) catch return false;
     while (iter.next()) |cp| {
         if (predicate(cp)) {
             return true;

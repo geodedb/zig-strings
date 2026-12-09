@@ -61,8 +61,8 @@ pub fn equalsWithOptions(a: []const u8, b: []const u8, options: CompareOptions) 
 
 /// Compares two strings code point by code point
 pub fn compareCodepoints(a: []const u8, b: []const u8) std.math.Order {
-    var iter_a = utf8.iterator(a);
-    var iter_b = utf8.iterator(b);
+    var iter_a = utf8.iterator(a) catch return std.mem.order(u8, a, b);
+    var iter_b = utf8.iterator(b) catch return std.mem.order(u8, a, b);
 
     while (true) {
         const cp_a = iter_a.next();
@@ -81,8 +81,8 @@ pub fn compareCodepoints(a: []const u8, b: []const u8) std.math.Order {
 pub fn startsWithIgnoreCase(haystack: []const u8, prefix: []const u8) bool {
     if (prefix.len > haystack.len) return false;
 
-    var iter_h = utf8.iterator(haystack);
-    var iter_p = utf8.iterator(prefix);
+    var iter_h = utf8.iterator(haystack) catch return false;
+    var iter_p = utf8.iterator(prefix) catch return false;
 
     while (iter_p.next()) |cp_p| {
         const cp_h = iter_h.next() orelse return false;
@@ -103,13 +103,13 @@ pub fn endsWithIgnoreCase(haystack: []const u8, suffix: []const u8) bool {
     if (suffix_cp_count > haystack_cp_count) return false;
 
     // Find starting position in haystack
-    var iter_h = utf8.iterator(haystack);
+    var iter_h = utf8.iterator(haystack) catch return false;
     var skip = haystack_cp_count - suffix_cp_count;
     while (skip > 0) : (skip -= 1) {
         _ = iter_h.next();
     }
 
-    var iter_s = utf8.iterator(suffix);
+    var iter_s = utf8.iterator(suffix) catch return false;
     while (iter_s.next()) |cp_s| {
         const cp_h = iter_h.next() orelse return false;
         if (!case.equalsCaseFold(cp_h, cp_s)) return false;
@@ -178,14 +178,15 @@ pub fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
 /// Unicode fallback for containsIgnoreCase: O(H*N) sliding window with
 /// per-codepoint case folding.
 fn containsIgnoreCaseUnicode(haystack: []const u8, needle: []const u8) bool {
+    if (!utf8.isValid(needle)) return false;
     // Simple sliding window approach
-    var h_iter = utf8.iterator(haystack);
+    var h_iter = utf8.iterator(haystack) catch return false;
 
     while (h_iter.nextWithIndex()) |h_result| {
         // Try to match needle starting from this position
         var match = true;
-        var h_check = utf8.iterator(haystack[h_result.index..]);
-        var n_check = utf8.iterator(needle);
+        var h_check: utf8.Iterator = .{ .bytes = haystack[h_result.index..], .index = 0 };
+        var n_check: utf8.Iterator = .{ .bytes = needle, .index = 0 };
 
         while (n_check.next()) |n_cp| {
             const h_cp = h_check.next();

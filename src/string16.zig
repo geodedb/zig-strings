@@ -52,7 +52,7 @@ pub const String16 = struct {
         var data = try allocator.alloc(u16, utf16_len);
         errdefer allocator.free(data);
 
-        var iter = utf8.iterator(utf8_str);
+        var iter = try utf8.iterator(utf8_str);
         var offset: usize = 0;
 
         while (iter.next()) |cp| {
@@ -168,7 +168,7 @@ pub const String16 = struct {
         var temp = try self.allocator.alloc(u16, utf16_len);
         defer self.allocator.free(temp);
 
-        var iter = utf8.iterator(utf8_str);
+        var iter = try utf8.iterator(utf8_str);
         var offset: usize = 0;
 
         while (iter.next()) |cp| {

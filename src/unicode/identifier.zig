@@ -31,30 +31,28 @@ pub fn isValidIdentifier(text: []const u8) bool {
 
 /// Checks if a string starts with a valid identifier character
 pub fn startsWithIdentifier(text: []const u8) bool {
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    const first = iter.nextCodepoint() orelse return false;
+    var iter = types.strict_utf8.Iterator.init(text) catch return false;
+    const first = iter.next() orelse return false;
     return isXidStart(first);
 }
 
 /// Gets the length of the identifier at the start of the text
-/// Returns 0 if text doesn't start with a valid identifier
+/// Returns 0 if text doesn't start with a valid identifier, or if `text` is
+/// not valid UTF-8 (strict; the whole slice is validated).
 pub fn identifierLength(text: []const u8) usize {
-    if (text.len == 0) return 0;
+    types.strict_utf8.validate(text) catch return 0;
+    return identifierLengthValid(text);
+}
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-
-    // First character must be XID_Start
-    const first = iter.nextCodepoint() orelse return 0;
-    if (!isXidStart(first)) return 0;
-
-    // Continue with XID_Continue
-    while (iter.nextCodepoint()) |cp| {
-        if (!isXidContinue(cp)) {
-            return iter.i - (std.unicode.utf8CodepointSequenceLength(cp) catch 1);
-        }
+/// identifierLength for text already validated by strict_utf8.
+fn identifierLengthValid(text: []const u8) usize {
+    var it: types.strict_utf8.Iterator = .{ .bytes = text };
+    const first = it.nextDecoded() orelse return 0;
+    if (!isXidStart(first.cp)) return 0;
+    while (it.nextDecoded()) |d| {
+        if (!isXidContinue(d.cp)) return it.i - d.len;
     }
-
-    return text.len;
+    return it.i;
 }
 
 /// Extracts the identifier at the start of text
@@ -137,25 +135,27 @@ pub fn findIdentifiers(allocator: std.mem.Allocator, text: []const u8) ![][]cons
     // Heuristic: assume roughly 1 identifier per 8 bytes of text.
     try identifiers.ensureTotalCapacity(allocator, if (text.len > 0) text.len / 8 + 1 else 1);
 
+    try types.strict_utf8.validate(text);
+
     var pos: usize = 0;
     while (pos < text.len) {
-        // Skip non-identifier characters
-        var iter = std.unicode.Utf8Iterator{ .bytes = text[pos..], .i = 0 };
-        while (iter.nextCodepoint()) |cp| {
-            if (isXidStart(cp)) {
-                break;
-            }
-            pos += std.unicode.utf8CodepointSequenceLength(cp) catch 1;
+        // Skip non-identifier characters (text is validated, so decoding
+        // cannot fail and `pos` always lands on a scalar boundary).
+        while (pos < text.len) {
+            const d = try types.strict_utf8.decodeFirst(text[pos..]);
+            if (isXidStart(d.cp)) break;
+            pos += d.len;
         }
 
         if (pos >= text.len) break;
 
         // Extract identifier
-        if (extractIdentifier(text[pos..])) |id| {
-            try identifiers.append(allocator, id);
-            pos += id.len;
+        const id_len = identifierLengthValid(text[pos..]);
+        if (id_len > 0) {
+            try identifiers.append(allocator, text[pos..][0..id_len]);
+            pos += id_len;
         } else {
-            pos += 1;
+            pos += (try types.strict_utf8.decodeFirst(text[pos..])).len;
         }
     }
 

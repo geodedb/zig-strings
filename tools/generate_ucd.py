@@ -14,7 +14,6 @@ import os
 import sys
 import urllib.request
 from collections import defaultdict
-from typing import Dict, List, Tuple, Optional, Set
 
 UNICODE_VERSION = "15.1.0"
 UCD_BASE_URL = f"https://www.unicode.org/Public/{UNICODE_VERSION}/ucd/"
@@ -31,31 +30,31 @@ def download_file(filename: str) -> str:
 
     if os.path.exists(cache_path):
         print(f"Using cached {filename}")
-        with open(cache_path, 'r', encoding='utf-8') as f:
+        with open(cache_path, "r", encoding="utf-8") as f:
             return f.read()
 
     url = UCD_BASE_URL + filename
     print(f"Downloading {url}...")
     try:
         with urllib.request.urlopen(url) as response:
-            data = response.read().decode('utf-8')
-        with open(cache_path, 'w', encoding='utf-8') as f:
+            data = response.read().decode("utf-8")
+        with open(cache_path, "w", encoding="utf-8") as f:
             f.write(data)
         return data
-    except Exception as e:
+    except (OSError, UnicodeDecodeError) as e:  # URLError is an OSError
         print(f"Error downloading {filename}: {e}")
         sys.exit(1)
 
 
-def parse_unicode_data(data: str) -> Dict[int, dict]:
+def parse_unicode_data(data: str) -> dict[int, dict]:
     """Parse UnicodeData.txt into a dictionary keyed by code point."""
     entries = {}
 
-    for line in data.strip().split('\n'):
-        if not line or line.startswith('#'):
+    for line in data.strip().split("\n"):
+        if not line or line.startswith("#"):
             continue
 
-        fields = line.split(';')
+        fields = line.split(";")
         if len(fields) < 15:
             continue
 
@@ -69,40 +68,40 @@ def parse_unicode_data(data: str) -> Dict[int, dict]:
         decomp_type = None
         decomp_mapping = []
         if decomp:
-            if decomp.startswith('<'):
+            if decomp.startswith("<"):
                 # Compatibility decomposition
-                end = decomp.index('>')
+                end = decomp.index(">")
                 decomp_type = decomp[1:end]
-                decomp = decomp[end+1:].strip()
+                decomp = decomp[end + 1 :].strip()
             if decomp:
                 decomp_mapping = [int(x, 16) for x in decomp.split()]
 
         entries[cp] = {
-            'name': name,
-            'category': category,
-            'ccc': ccc,
-            'decomp_type': decomp_type,  # None = canonical, else compatibility
-            'decomp_mapping': decomp_mapping,
+            "name": name,
+            "category": category,
+            "ccc": ccc,
+            "decomp_type": decomp_type,  # None = canonical, else compatibility
+            "decomp_mapping": decomp_mapping,
         }
 
         # Handle ranges (e.g., CJK Ideographs)
-        if name.endswith(', First>'):
+        if name.endswith(", First>"):
             range_start = cp
-        elif name.endswith(', Last>'):
+        elif name.endswith(", Last>"):
             # Fill in the range with the same properties (except name)
             for range_cp in range(range_start + 1, cp):
                 entries[range_cp] = {
-                    'name': f"<range {hex(range_cp)}>",
-                    'category': category,
-                    'ccc': ccc,
-                    'decomp_type': None,
-                    'decomp_mapping': [],
+                    "name": f"<range {hex(range_cp)}>",
+                    "category": category,
+                    "ccc": ccc,
+                    "decomp_type": None,
+                    "decomp_mapping": [],
                 }
 
     return entries
 
 
-def parse_normalization_props(data: str) -> Tuple[Dict[int, str], Dict[int, str]]:
+def parse_normalization_props(data: str) -> tuple[dict[int, str], dict[int, str]]:
     """Parse DerivedNormalizationProps.txt for NFC_QC and NFKC_QC properties.
 
     Returns (nfc_qc, nfkc_qc) dictionaries mapping code point -> value ('N' or 'M').
@@ -111,12 +110,12 @@ def parse_normalization_props(data: str) -> Tuple[Dict[int, str], Dict[int, str]
     nfc_qc = {}
     nfkc_qc = {}
 
-    for line in data.strip().split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.strip().split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        parts = line.split(';')
+        parts = line.split(";")
         if len(parts) < 3:
             continue
 
@@ -124,23 +123,23 @@ def parse_normalization_props(data: str) -> Tuple[Dict[int, str], Dict[int, str]
         prop = parts[1].strip()
         value = parts[2].strip()
 
-        if prop not in ('NFC_QC', 'NFKC_QC'):
+        if prop not in ("NFC_QC", "NFKC_QC"):
             continue
 
-        if '..' in range_part:
-            start, end = range_part.split('..')
+        if ".." in range_part:
+            start, end = range_part.split("..")
             cps = range(int(start, 16), int(end, 16) + 1)
         else:
             cps = [int(range_part, 16)]
 
-        target_dict = nfc_qc if prop == 'NFC_QC' else nfkc_qc
+        target_dict = nfc_qc if prop == "NFC_QC" else nfkc_qc
         for cp in cps:
             target_dict[cp] = value
 
     return nfc_qc, nfkc_qc
 
 
-def build_qc_table(qc_data: Dict[int, str]) -> Tuple[List[int], List[int]]:
+def build_qc_table(qc_data: dict[int, str]) -> tuple[list[int], list[int]]:
     """Build two-stage Quick_Check table.
 
     Returns (stage1, stage2) where:
@@ -150,7 +149,7 @@ def build_qc_table(qc_data: Dict[int, str]) -> Tuple[List[int], List[int]]:
     BLOCK_SIZE = 256
     MAX_CODEPOINT = 0x10FFFF
 
-    value_map = {'Y': 0, 'N': 1, 'M': 2}
+    value_map = {"Y": 0, "N": 1, "M": 2}
 
     # Group code points by block
     blocks = defaultdict(lambda: [0] * BLOCK_SIZE)
@@ -181,14 +180,16 @@ def build_qc_table(qc_data: Dict[int, str]) -> Tuple[List[int], List[int]]:
     return stage1, stage2
 
 
-def generate_zig_qc_table(stage1: List[int], stage2: List[int], prop_name: str, func_name: str) -> str:
+def generate_zig_qc_table(
+    stage1: list[int], stage2: list[int], prop_name: str, func_name: str
+) -> str:
     """Generate Zig source for a Quick_Check lookup table."""
     lines = []
     lines.append(f"//! Generated Unicode {prop_name} Quick_Check table")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
     lines.append("/// Quick_Check result values")
@@ -199,11 +200,11 @@ def generate_zig_qc_table(stage1: List[int], stage2: List[int], prop_name: str, 
     lines.append("")
 
     # Stage 1 table
-    prefix = prop_name.lower().replace('_', '')
+    prefix = prop_name.lower().replace("_", "")
     lines.append(f"/// Stage 1 index table ({len(stage1)} blocks)")
     lines.append(f"const {prefix}_stage1 = [_]u16{{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -212,14 +213,14 @@ def generate_zig_qc_table(stage1: List[int], stage2: List[int], prop_name: str, 
     lines.append(f"/// Stage 2 data table ({len(stage2)} entries)")
     lines.append(f"const {prefix}_stage2 = [_]u8{{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
 
     # Lookup function
     lines.append(f"/// Gets the {prop_name} Quick_Check value for a code point")
-    lines.append(f"/// Returns 0 (Yes), 1 (No), or 2 (Maybe)")
+    lines.append("/// Returns 0 (Yes), 1 (No), or 2 (Maybe)")
     lines.append(f"pub fn {func_name}(cp: Codepoint) QcValue {{")
     lines.append("    if (cp > 0x10FFFF) return 0;")
     lines.append("    const block = @as(usize, cp >> 8);")
@@ -234,7 +235,9 @@ def generate_zig_qc_table(stage1: List[int], stage2: List[int], prop_name: str, 
     return "\n".join(lines)
 
 
-def build_general_category_table(entries: Dict[int, dict]) -> Tuple[List[int], List[int]]:
+def build_general_category_table(
+    entries: dict[int, dict],
+) -> tuple[list[int], list[int]]:
     """Build two-stage General Category table.
 
     Returns (stage1, stage2) where:
@@ -249,36 +252,36 @@ def build_general_category_table(entries: Dict[int, dict]) -> Tuple[List[int], L
 
     # Must match types.GeneralCategory enum values exactly
     CATEGORY_MAP = {
-        'Lu': 0,   # Letter, uppercase
-        'Ll': 1,   # Letter, lowercase
-        'Lt': 2,   # Letter, titlecase
-        'Lm': 3,   # Letter, modifier
-        'Lo': 4,   # Letter, other
-        'Mn': 5,   # Mark, nonspacing
-        'Mc': 6,   # Mark, spacing combining
-        'Me': 7,   # Mark, enclosing
-        'Nd': 8,   # Number, decimal digit
-        'Nl': 9,   # Number, letter
-        'No': 10,  # Number, other
-        'Pc': 11,  # Punctuation, connector
-        'Pd': 12,  # Punctuation, dash
-        'Ps': 13,  # Punctuation, open
-        'Pe': 14,  # Punctuation, close
-        'Pi': 15,  # Punctuation, initial quote
-        'Pf': 16,  # Punctuation, final quote
-        'Po': 17,  # Punctuation, other
-        'Sm': 18,  # Symbol, math
-        'Sc': 19,  # Symbol, currency
-        'Sk': 20,  # Symbol, modifier
-        'So': 21,  # Symbol, other
-        'Zs': 22,  # Separator, space
-        'Zl': 23,  # Separator, line
-        'Zp': 24,  # Separator, paragraph
-        'Cc': 25,  # Other, control
-        'Cf': 26,  # Other, format
-        'Cs': 27,  # Other, surrogate
-        'Co': 28,  # Other, private use
-        'Cn': 29,  # Other, not assigned
+        "Lu": 0,  # Letter, uppercase
+        "Ll": 1,  # Letter, lowercase
+        "Lt": 2,  # Letter, titlecase
+        "Lm": 3,  # Letter, modifier
+        "Lo": 4,  # Letter, other
+        "Mn": 5,  # Mark, nonspacing
+        "Mc": 6,  # Mark, spacing combining
+        "Me": 7,  # Mark, enclosing
+        "Nd": 8,  # Number, decimal digit
+        "Nl": 9,  # Number, letter
+        "No": 10,  # Number, other
+        "Pc": 11,  # Punctuation, connector
+        "Pd": 12,  # Punctuation, dash
+        "Ps": 13,  # Punctuation, open
+        "Pe": 14,  # Punctuation, close
+        "Pi": 15,  # Punctuation, initial quote
+        "Pf": 16,  # Punctuation, final quote
+        "Po": 17,  # Punctuation, other
+        "Sm": 18,  # Symbol, math
+        "Sc": 19,  # Symbol, currency
+        "Sk": 20,  # Symbol, modifier
+        "So": 21,  # Symbol, other
+        "Zs": 22,  # Separator, space
+        "Zl": 23,  # Separator, line
+        "Zp": 24,  # Separator, paragraph
+        "Cc": 25,  # Other, control
+        "Cf": 26,  # Other, format
+        "Cs": 27,  # Other, surrogate
+        "Co": 28,  # Other, private use
+        "Cn": 29,  # Other, not assigned
     }
     DEFAULT_CN = 29  # Cn = not assigned
 
@@ -290,30 +293,30 @@ def build_general_category_table(entries: Dict[int, dict]) -> Tuple[List[int], L
             continue
         block_idx = cp >> 8
         offset = cp & 0xFF
-        blocks[block_idx][offset] = CATEGORY_MAP.get(entry['category'], DEFAULT_CN)
+        blocks[block_idx][offset] = CATEGORY_MAP.get(entry["category"], DEFAULT_CN)
 
     # Mark surrogates as Cs (U+D800..U+DFFF)
     for cp in range(0xD800, 0xE000):
         block_idx = cp >> 8
         offset = cp & 0xFF
-        blocks[block_idx][offset] = CATEGORY_MAP['Cs']
+        blocks[block_idx][offset] = CATEGORY_MAP["Cs"]
 
     # Mark private use areas as Co
     for cp in range(0xE000, 0xF900):
         if cp not in entries:
             block_idx = cp >> 8
             offset = cp & 0xFF
-            blocks[block_idx][offset] = CATEGORY_MAP['Co']
+            blocks[block_idx][offset] = CATEGORY_MAP["Co"]
     for cp in range(0xF0000, 0xFFFFE):
         if cp not in entries:
             block_idx = cp >> 8
             offset = cp & 0xFF
-            blocks[block_idx][offset] = CATEGORY_MAP['Co']
+            blocks[block_idx][offset] = CATEGORY_MAP["Co"]
     for cp in range(0x100000, 0x10FFFE):
         if cp not in entries:
             block_idx = cp >> 8
             offset = cp & 0xFF
-            blocks[block_idx][offset] = CATEGORY_MAP['Co']
+            blocks[block_idx][offset] = CATEGORY_MAP["Co"]
 
     # Deduplicate blocks
     stage1 = []
@@ -334,14 +337,15 @@ def build_general_category_table(entries: Dict[int, dict]) -> Tuple[List[int], L
     return stage1, stage2
 
 
-def generate_zig_general_category_table(stage1: List[int], stage2: List[int]) -> str:
+def generate_zig_general_category_table(stage1: list[int], stage2: list[int]) -> str:
     """Generate Zig source for General Category lookup table."""
     lines = []
     lines.append("//! Generated Unicode General Category table")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const std = @import("std");')
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("const GeneralCategory = types.GeneralCategory;")
     lines.append("")
@@ -350,7 +354,7 @@ def generate_zig_general_category_table(stage1: List[int], stage2: List[int]) ->
     lines.append(f"/// Stage 1 index table ({len(stage1)} blocks)")
     lines.append("const gc_stage1 = [_]u16{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -359,13 +363,15 @@ def generate_zig_general_category_table(stage1: List[int], stage2: List[int]) ->
     lines.append(f"/// Stage 2 data table ({len(stage2)} entries)")
     lines.append("const gc_stage2 = [_]u8{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
 
     # Lookup function
-    lines.append("/// Gets the General Category for a code point using two-stage trie lookup")
+    lines.append(
+        "/// Gets the General Category for a code point using two-stage trie lookup"
+    )
     lines.append("pub fn getGeneralCategory(cp: Codepoint) GeneralCategory {")
     lines.append("    if (cp > 0x10FFFF) return .Cn;")
     lines.append("    const block = @as(usize, cp >> 8);")
@@ -373,33 +379,38 @@ def generate_zig_general_category_table(stage1: List[int], stage2: List[int]) ->
     lines.append("    const offset = @as(usize, cp & 0xFF);")
     lines.append("    const stage2_idx = gc_stage1[block] + offset;")
     lines.append("    if (stage2_idx >= gc_stage2.len) return .Cn;")
-    lines.append("    return @enumFromInt(gc_stage2[stage2_idx]);")
+    lines.append(
+        "    // Never panic on an out-of-enum table value (fail to the UCD default)."
+    )
+    lines.append(
+        "    return std.enums.fromInt(GeneralCategory, gc_stage2[stage2_idx]) orelse .Cn;"
+    )
     lines.append("}")
     lines.append("")
 
     return "\n".join(lines)
 
 
-def parse_grapheme_break_property(data: str) -> Dict[int, str]:
+def parse_grapheme_break_property(data: str) -> dict[int, str]:
     """Parse GraphemeBreakProperty.txt into a dictionary of code point -> property.
 
     The file uses the same range format as Scripts.txt.
     """
     props = {}
-    for line in data.split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        parts = line.split(';')
+        parts = line.split(";")
         if len(parts) < 2:
             continue
 
         range_part = parts[0].strip()
         prop = parts[1].strip()
 
-        if '..' in range_part:
-            start, end = range_part.split('..')
+        if ".." in range_part:
+            start, end = range_part.split("..")
             for cp in range(int(start, 16), int(end, 16) + 1):
                 props[cp] = prop
         else:
@@ -408,26 +419,26 @@ def parse_grapheme_break_property(data: str) -> Dict[int, str]:
     return props
 
 
-def parse_extended_pictographic(data: str) -> Set[int]:
+def parse_extended_pictographic(data: str) -> set[int]:
     """Parse emoji-data.txt for Extended_Pictographic property."""
     eps = set()
-    for line in data.split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        parts = line.split(';')
+        parts = line.split(";")
         if len(parts) < 2:
             continue
 
         range_part = parts[0].strip()
         prop = parts[1].strip()
 
-        if prop != 'Extended_Pictographic':
+        if prop != "Extended_Pictographic":
             continue
 
-        if '..' in range_part:
-            start, end = range_part.split('..')
+        if ".." in range_part:
+            start, end = range_part.split("..")
             for cp in range(int(start, 16), int(end, 16) + 1):
                 eps.add(cp)
         else:
@@ -436,7 +447,9 @@ def parse_extended_pictographic(data: str) -> Set[int]:
     return eps
 
 
-def build_grapheme_break_table(gbp: Dict[int, str], extended_pictographic: Set[int]) -> Tuple[List[int], List[int]]:
+def build_grapheme_break_table(
+    gbp: dict[int, str], extended_pictographic: set[int]
+) -> tuple[list[int], list[int]]:
     """Build two-stage Grapheme Break property table.
 
     Returns (stage1, stage2) where:
@@ -450,21 +463,21 @@ def build_grapheme_break_table(gbp: Dict[int, str], extended_pictographic: Set[i
 
     # Must match GraphemeBreak enum in grapheme.zig
     GB_MAP = {
-        'Other': 0,
-        'CR': 1,
-        'LF': 2,
-        'Control': 3,
-        'Extend': 4,
-        'ZWJ': 5,
-        'Regional_Indicator': 6,
-        'Prepend': 7,
-        'SpacingMark': 8,
-        'L': 9,
-        'V': 10,
-        'T': 11,
-        'LV': 12,
-        'LVT': 13,
-        'Extended_Pictographic': 14,
+        "Other": 0,
+        "CR": 1,
+        "LF": 2,
+        "Control": 3,
+        "Extend": 4,
+        "ZWJ": 5,
+        "Regional_Indicator": 6,
+        "Prepend": 7,
+        "SpacingMark": 8,
+        "L": 9,
+        "V": 10,
+        "T": 11,
+        "LV": 12,
+        "LVT": 13,
+        "Extended_Pictographic": 14,
     }
     DEFAULT_OTHER = 0
 
@@ -486,7 +499,7 @@ def build_grapheme_break_table(gbp: Dict[int, str], extended_pictographic: Set[i
         offset = cp & 0xFF
         # Only set if not already set to a more specific property
         if blocks[block_idx][offset] == DEFAULT_OTHER:
-            blocks[block_idx][offset] = GB_MAP['Extended_Pictographic']
+            blocks[block_idx][offset] = GB_MAP["Extended_Pictographic"]
 
     # Deduplicate blocks
     stage1 = []
@@ -507,7 +520,7 @@ def build_grapheme_break_table(gbp: Dict[int, str], extended_pictographic: Set[i
     return stage1, stage2
 
 
-def generate_zig_grapheme_break_table(stage1: List[int], stage2: List[int]) -> str:
+def generate_zig_grapheme_break_table(stage1: list[int], stage2: list[int]) -> str:
     """Generate Zig source for Grapheme Break property lookup table."""
     lines = []
     lines.append("//! Generated Unicode Grapheme Break Property table (UAX #29)")
@@ -535,6 +548,7 @@ def generate_zig_grapheme_break_table(stage1: List[int], stage2: List[int]) -> s
     lines.append("};")
     lines.append("")
 
+    lines.append('const std = @import("std");')
     lines.append("const Codepoint = u21;")
     lines.append("")
 
@@ -542,7 +556,7 @@ def generate_zig_grapheme_break_table(stage1: List[int], stage2: List[int]) -> s
     lines.append(f"/// Stage 1 index table ({len(stage1)} blocks)")
     lines.append("const gb_stage1 = [_]u16{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -551,13 +565,15 @@ def generate_zig_grapheme_break_table(stage1: List[int], stage2: List[int]) -> s
     lines.append(f"/// Stage 2 data table ({len(stage2)} entries)")
     lines.append("const gb_stage2 = [_]u8{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
 
     # Lookup function
-    lines.append("/// Gets the Grapheme Break property for a code point using two-stage trie lookup")
+    lines.append(
+        "/// Gets the Grapheme Break property for a code point using two-stage trie lookup"
+    )
     lines.append("pub fn getGraphemeBreakProperty(cp: Codepoint) GraphemeBreak {")
     lines.append("    if (cp > 0x10FFFF) return .Other;")
     lines.append("    const block = @as(usize, cp >> 8);")
@@ -565,24 +581,29 @@ def generate_zig_grapheme_break_table(stage1: List[int], stage2: List[int]) -> s
     lines.append("    const offset = @as(usize, cp & 0xFF);")
     lines.append("    const stage2_idx = gb_stage1[block] + offset;")
     lines.append("    if (stage2_idx >= gb_stage2.len) return .Other;")
-    lines.append("    return @enumFromInt(gb_stage2[stage2_idx]);")
+    lines.append(
+        "    // Never panic on an out-of-enum table value (fail to the UCD default)."
+    )
+    lines.append(
+        "    return std.enums.fromInt(GraphemeBreak, gb_stage2[stage2_idx]) orelse .Other;"
+    )
     lines.append("}")
     lines.append("")
 
     return "\n".join(lines)
 
 
-def parse_composition_exclusions(data: str) -> Set[int]:
+def parse_composition_exclusions(data: str) -> set[int]:
     """Parse CompositionExclusions.txt."""
     exclusions = set()
 
-    for line in data.strip().split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.strip().split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        if '..' in line:
-            start, end = line.split('..')
+        if ".." in line:
+            start, end = line.split("..")
             for cp in range(int(start, 16), int(end, 16) + 1):
                 exclusions.add(cp)
         else:
@@ -591,7 +612,7 @@ def parse_composition_exclusions(data: str) -> Set[int]:
     return exclusions
 
 
-def build_ccc_table(entries: Dict[int, dict]) -> Tuple[List[int], List[int]]:
+def build_ccc_table(entries: dict[int, dict]) -> tuple[list[int], list[int]]:
     """Build two-stage CCC table.
 
     Returns (stage1, stage2) where:
@@ -609,7 +630,7 @@ def build_ccc_table(entries: Dict[int, dict]) -> Tuple[List[int], List[int]]:
             continue
         block_idx = cp >> 8
         offset = cp & 0xFF
-        blocks[block_idx][offset] = entry['ccc']
+        blocks[block_idx][offset] = entry["ccc"]
 
     # Deduplicate blocks
     stage1 = []
@@ -630,7 +651,7 @@ def build_ccc_table(entries: Dict[int, dict]) -> Tuple[List[int], List[int]]:
     return stage1, stage2
 
 
-def build_decomposition_table(entries: Dict[int, dict]) -> Dict[int, List[int]]:
+def build_decomposition_table(entries: dict[int, dict]) -> dict[int, list[int]]:
     """Build canonical decomposition mapping table.
 
     Only includes canonical decompositions (not compatibility).
@@ -638,9 +659,9 @@ def build_decomposition_table(entries: Dict[int, dict]) -> Dict[int, List[int]]:
     decompositions = {}
 
     for cp, entry in entries.items():
-        if entry['decomp_mapping'] and entry['decomp_type'] is None:
+        if entry["decomp_mapping"] and entry["decomp_type"] is None:
             # Canonical decomposition
-            decompositions[cp] = entry['decomp_mapping']
+            decompositions[cp] = entry["decomp_mapping"]
 
     # Add Hangul syllable decomposition is handled algorithmically
     # (no need to store in table)
@@ -648,7 +669,9 @@ def build_decomposition_table(entries: Dict[int, dict]) -> Dict[int, List[int]]:
     return decompositions
 
 
-def build_composition_table(entries: Dict[int, dict], exclusions: Set[int]) -> List[Tuple[int, int, int]]:
+def build_composition_table(
+    entries: dict[int, dict], exclusions: set[int]
+) -> list[tuple[int, int, int]]:
     """Build canonical composition mapping table.
 
     Returns list of (starter, combiner, composite) tuples.
@@ -658,10 +681,10 @@ def build_composition_table(entries: Dict[int, dict], exclusions: Set[int]) -> L
 
     for cp, entry in entries.items():
         # Only consider canonical decompositions of length 2
-        if entry['decomp_type'] is not None:
+        if entry["decomp_type"] is not None:
             continue  # Skip compatibility decompositions
 
-        mapping = entry['decomp_mapping']
+        mapping = entry["decomp_mapping"]
         if len(mapping) != 2:
             continue
 
@@ -672,7 +695,7 @@ def build_composition_table(entries: Dict[int, dict], exclusions: Set[int]) -> L
             continue
 
         # The starter must be a starter (CCC = 0)
-        if starter in entries and entries[starter]['ccc'] != 0:
+        if starter in entries and entries[starter]["ccc"] != 0:
             continue
 
         compositions.append((starter, combiner, cp))
@@ -683,14 +706,14 @@ def build_composition_table(entries: Dict[int, dict], exclusions: Set[int]) -> L
     return compositions
 
 
-def generate_zig_ccc_table(stage1: List[int], stage2: List[int]) -> str:
+def generate_zig_ccc_table(stage1: list[int], stage2: list[int]) -> str:
     """Generate Zig source for CCC lookup table."""
     lines = []
     lines.append("//! Generated Unicode Canonical Combining Class table")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
     lines.append("/// Canonical Combining Class type")
@@ -701,7 +724,7 @@ def generate_zig_ccc_table(stage1: List[int], stage2: List[int]) -> str:
     lines.append(f"/// Stage 1 index table ({len(stage1)} blocks)")
     lines.append("const ccc_stage1 = [_]u16{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -710,7 +733,7 @@ def generate_zig_ccc_table(stage1: List[int], stage2: List[int]) -> str:
     lines.append(f"/// Stage 2 data table ({len(stage2)} entries)")
     lines.append("const ccc_stage2 = [_]u8{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -736,14 +759,14 @@ def generate_zig_ccc_table(stage1: List[int], stage2: List[int]) -> str:
     return "\n".join(lines)
 
 
-def generate_zig_decomposition_table(decompositions: Dict[int, List[int]]) -> str:
+def generate_zig_decomposition_table(decompositions: dict[int, list[int]]) -> str:
     """Generate Zig source for decomposition lookup table with block index for O(1) narrowing."""
     lines = []
     lines.append("//! Generated Unicode Decomposition Mappings")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
 
@@ -757,7 +780,9 @@ def generate_zig_decomposition_table(decompositions: Dict[int, List[int]]) -> st
         if length == 0:
             continue
         lines.append(f"/// Entry type for decompositions of length {length}")
-        lines.append(f"const DecompEntry{length} = struct {{ cp: Codepoint, decomp: [{length}]Codepoint }};")
+        lines.append(
+            f"const DecompEntry{length} = struct {{ cp: Codepoint, decomp: [{length}]Codepoint }};"
+        )
     lines.append("")
 
     # Generate length-specific tables and block indices
@@ -768,7 +793,9 @@ def generate_zig_decomposition_table(decompositions: Dict[int, List[int]]) -> st
         lines.append(f"const decomp_len{length} = [_]DecompEntry{length} {{")
         for cp, mapping in entries:
             mapping_str = ", ".join(f"0x{x:04X}" for x in mapping)
-            lines.append(f"    .{{ .cp = 0x{cp:04X}, .decomp = .{{ {mapping_str} }} }},")
+            lines.append(
+                f"    .{{ .cp = 0x{cp:04X}, .decomp = .{{ {mapping_str} }} }},"
+            )
         lines.append("};")
         lines.append("")
 
@@ -790,11 +817,15 @@ def generate_zig_decomposition_table(decompositions: Dict[int, List[int]]) -> st
             else:
                 block_ranges.append((start, end))
 
-        lines.append(f"/// Block index for decomp_len{length}: maps (cp >> 8) to [start, end) range")
-        lines.append(f"/// {len(block_ranges)} blocks, enabling O(1) narrowing of search space")
+        lines.append(
+            f"/// Block index for decomp_len{length}: maps (cp >> 8) to [start, end) range"
+        )
+        lines.append(
+            f"/// {len(block_ranges)} blocks, enabling O(1) narrowing of search space"
+        )
         lines.append(f"const decomp{length}_block_index = [_][2]u16 {{")
         for i in range(0, len(block_ranges), 8):
-            chunk = block_ranges[i:i+8]
+            chunk = block_ranges[i : i + 8]
             items = ", ".join(f".{{ {s}, {e} }}" for s, e in chunk)
             lines.append(f"    {items},")
         lines.append("};")
@@ -803,7 +834,9 @@ def generate_zig_decomposition_table(decompositions: Dict[int, List[int]]) -> st
     # Lookup function with block index
     lines.append("/// Gets the canonical decomposition of a code point")
     lines.append("/// Returns null if no decomposition exists")
-    lines.append("/// Uses block index for O(1) narrowing, then short binary search within block")
+    lines.append(
+        "/// Uses block index for O(1) narrowing, then short binary search within block"
+    )
     lines.append("pub fn getDecomposition(cp: Codepoint) ?[]const Codepoint {")
     lines.append("    // Check each length table with block-indexed binary search")
 
@@ -811,7 +844,7 @@ def generate_zig_decomposition_table(decompositions: Dict[int, List[int]]) -> st
         if length == 0:
             continue
         lines.append(f"    if (blockSearchDecomp{length}(cp)) |result| {{")
-        lines.append(f"        return &result.decomp;")
+        lines.append("        return &result.decomp;")
         lines.append("    }")
 
     lines.append("    return null;")
@@ -822,45 +855,51 @@ def generate_zig_decomposition_table(decompositions: Dict[int, List[int]]) -> st
     for length in sorted(by_length.keys()):
         if length == 0:
             continue
-        lines.append(f"fn blockSearchDecomp{length}(cp: Codepoint) ?*const DecompEntry{length} {{")
-        lines.append(f"    const block = @as(usize, cp >> 8);")
+        lines.append(
+            f"fn blockSearchDecomp{length}(cp: Codepoint) ?*const DecompEntry{length} {{"
+        )
+        lines.append("    const block = @as(usize, cp >> 8);")
         lines.append(f"    if (block >= decomp{length}_block_index.len) return null;")
         lines.append(f"    const range = decomp{length}_block_index[block];")
-        lines.append(f"    var left: usize = range[0];")
-        lines.append(f"    var right: usize = range[1];")
-        lines.append(f"    while (left < right) {{")
-        lines.append(f"        const mid = left + (right - left) / 2;")
+        lines.append("    var left: usize = range[0];")
+        lines.append("    var right: usize = range[1];")
+        lines.append("    while (left < right) {")
+        lines.append("        const mid = left + (right - left) / 2;")
         lines.append(f"        if (decomp_len{length}[mid].cp == cp) {{")
         lines.append(f"            return &decomp_len{length}[mid];")
         lines.append(f"        }} else if (decomp_len{length}[mid].cp < cp) {{")
-        lines.append(f"            left = mid + 1;")
-        lines.append(f"        }} else {{")
-        lines.append(f"            right = mid;")
-        lines.append(f"        }}")
-        lines.append(f"    }}")
-        lines.append(f"    return null;")
+        lines.append("            left = mid + 1;")
+        lines.append("        } else {")
+        lines.append("            right = mid;")
+        lines.append("        }")
+        lines.append("    }")
+        lines.append("    return null;")
         lines.append("}")
         lines.append("")
 
     return "\n".join(lines)
 
 
-def generate_zig_composition_table(compositions: List[Tuple[int, int, int]]) -> str:
+def generate_zig_composition_table(compositions: list[tuple[int, int, int]]) -> str:
     """Generate Zig source for composition lookup table with block index for O(1) narrowing."""
     lines = []
     lines.append("//! Generated Unicode Composition Mappings")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
 
     lines.append(f"/// Composition pairs ({len(compositions)} entries)")
     lines.append("/// Sorted by (starter, combiner) for binary search")
-    lines.append("const composition_pairs = [_]struct { starter: Codepoint, combiner: Codepoint, composite: Codepoint } {")
+    lines.append(
+        "const composition_pairs = [_]struct { starter: Codepoint, combiner: Codepoint, composite: Codepoint } {"
+    )
     for starter, combiner, composite in compositions:
-        lines.append(f"    .{{ .starter = 0x{starter:04X}, .combiner = 0x{combiner:04X}, .composite = 0x{composite:04X} }},")
+        lines.append(
+            f"    .{{ .starter = 0x{starter:04X}, .combiner = 0x{combiner:04X}, .composite = 0x{composite:04X} }},"
+        )
     lines.append("};")
     lines.append("")
 
@@ -881,11 +920,15 @@ def generate_zig_composition_table(compositions: List[Tuple[int, int, int]]) -> 
         else:
             block_ranges.append((start, end))
 
-    lines.append(f"/// Block index for composition_pairs: maps (starter >> 8) to [start, end) range")
-    lines.append(f"/// {len(block_ranges)} blocks, enabling O(1) narrowing of search space")
-    lines.append(f"const comp_block_index = [_][2]u16 {{")
+    lines.append(
+        "/// Block index for composition_pairs: maps (starter >> 8) to [start, end) range"
+    )
+    lines.append(
+        f"/// {len(block_ranges)} blocks, enabling O(1) narrowing of search space"
+    )
+    lines.append("const comp_block_index = [_][2]u16 {")
     for i in range(0, len(block_ranges), 8):
-        chunk = block_ranges[i:i+8]
+        chunk = block_ranges[i : i + 8]
         items = ", ".join(f".{{ {s}, {e} }}" for s, e in chunk)
         lines.append(f"    {items},")
     lines.append("};")
@@ -894,8 +937,12 @@ def generate_zig_composition_table(compositions: List[Tuple[int, int, int]]) -> 
     # Lookup function with block-indexed binary search
     lines.append("/// Looks up a primary composite for a (starter, combiner) pair")
     lines.append("/// Returns null if no composite exists")
-    lines.append("/// Uses block index on starter for O(1) narrowing, then short binary search")
-    lines.append("pub fn getComposite(starter: Codepoint, combiner: Codepoint) ?Codepoint {")
+    lines.append(
+        "/// Uses block index on starter for O(1) narrowing, then short binary search"
+    )
+    lines.append(
+        "pub fn getComposite(starter: Codepoint, combiner: Codepoint) ?Codepoint {"
+    )
     lines.append("    // Check Hangul first (algorithmic composition)")
     lines.append("    if (composeHangul(starter, combiner)) |composite| {")
     lines.append("        return composite;")
@@ -910,9 +957,13 @@ def generate_zig_composition_table(compositions: List[Tuple[int, int, int]]) -> 
     lines.append("    while (left < right) {")
     lines.append("        const mid = left + (right - left) / 2;")
     lines.append("        const entry = composition_pairs[mid];")
-    lines.append("        if (entry.starter == starter and entry.combiner == combiner) {")
+    lines.append(
+        "        if (entry.starter == starter and entry.combiner == combiner) {"
+    )
     lines.append("            return entry.composite;")
-    lines.append("        } else if (entry.starter < starter or (entry.starter == starter and entry.combiner < combiner)) {")
+    lines.append(
+        "        } else if (entry.starter < starter or (entry.starter == starter and entry.combiner < combiner)) {"
+    )
     lines.append("            left = mid + 1;")
     lines.append("        } else {")
     lines.append("            right = mid;")
@@ -939,19 +990,29 @@ def generate_zig_composition_table(compositions: List[Tuple[int, int, int]]) -> 
     lines.append("/// Composes Hangul jamo algorithmically")
     lines.append("fn composeHangul(first: Codepoint, second: Codepoint) ?Codepoint {")
     lines.append("    // Check for L + V -> LV")
-    lines.append("    if (first >= HANGUL.L_BASE and first < HANGUL.L_BASE + HANGUL.L_COUNT) {")
-    lines.append("        if (second >= HANGUL.V_BASE and second < HANGUL.V_BASE + HANGUL.V_COUNT) {")
+    lines.append(
+        "    if (first >= HANGUL.L_BASE and first < HANGUL.L_BASE + HANGUL.L_COUNT) {"
+    )
+    lines.append(
+        "        if (second >= HANGUL.V_BASE and second < HANGUL.V_BASE + HANGUL.V_COUNT) {"
+    )
     lines.append("            const l_index = first - HANGUL.L_BASE;")
     lines.append("            const v_index = second - HANGUL.V_BASE;")
-    lines.append("            return HANGUL.S_BASE + (l_index * HANGUL.N_COUNT) + (v_index * HANGUL.T_COUNT);")
+    lines.append(
+        "            return HANGUL.S_BASE + (l_index * HANGUL.N_COUNT) + (v_index * HANGUL.T_COUNT);"
+    )
     lines.append("        }")
     lines.append("    }")
     lines.append("")
     lines.append("    // Check for LV + T -> LVT")
-    lines.append("    if (first >= HANGUL.S_BASE and first < HANGUL.S_BASE + HANGUL.S_COUNT) {")
+    lines.append(
+        "    if (first >= HANGUL.S_BASE and first < HANGUL.S_BASE + HANGUL.S_COUNT) {"
+    )
     lines.append("        const s_index = first - HANGUL.S_BASE;")
     lines.append("        if (s_index % HANGUL.T_COUNT == 0) {")
-    lines.append("            if (second > HANGUL.T_BASE and second < HANGUL.T_BASE + HANGUL.T_COUNT) {")
+    lines.append(
+        "            if (second > HANGUL.T_BASE and second < HANGUL.T_BASE + HANGUL.T_COUNT) {"
+    )
     lines.append("                return first + (second - HANGUL.T_BASE);")
     lines.append("            }")
     lines.append("        }")
@@ -968,23 +1029,24 @@ def generate_zig_composition_table(compositions: List[Tuple[int, int, int]]) -> 
 # Script Detection (UAX #24)
 # ============================================================================
 
-def parse_scripts(data: str) -> Dict[int, str]:
+
+def parse_scripts(data: str) -> dict[int, str]:
     """Parse Scripts.txt into a dictionary of code point -> script name."""
     scripts = {}
-    for line in data.split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        parts = line.split(';')
+        parts = line.split(";")
         if len(parts) < 2:
             continue
 
         range_part = parts[0].strip()
         script = parts[1].strip()
 
-        if '..' in range_part:
-            start, end = range_part.split('..')
+        if ".." in range_part:
+            start, end = range_part.split("..")
             for cp in range(int(start, 16), int(end, 16) + 1):
                 scripts[cp] = script
         else:
@@ -993,14 +1055,15 @@ def parse_scripts(data: str) -> Dict[int, str]:
     return scripts
 
 
-def generate_zig_scripts_table(scripts: Dict[int, str]) -> str:
+def generate_zig_scripts_table(scripts: dict[int, str]) -> str:
     """Generate Zig source for script detection."""
     lines = []
     lines.append("//! Generated Unicode Script Properties (UAX #24)")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const std = @import("std");')
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
 
@@ -1056,7 +1119,7 @@ def generate_zig_scripts_table(scripts: Dict[int, str]) -> str:
     lines.append(f"/// Stage 1 block index ({len(stage1)} entries)")
     lines.append("const script_stage1 = [_]u16{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1065,7 +1128,7 @@ def generate_zig_scripts_table(scripts: Dict[int, str]) -> str:
     lines.append(f"/// Stage 2 script values ({len(stage2)} entries)")
     lines.append("const script_stage2 = [_]u8{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1079,7 +1142,12 @@ def generate_zig_scripts_table(scripts: Dict[int, str]) -> str:
     lines.append("    const offset = @as(usize, cp & 0xFF);")
     lines.append("    const stage2_idx = script_stage1[block] + offset;")
     lines.append("    if (stage2_idx >= script_stage2.len) return .Unknown;")
-    lines.append("    return @enumFromInt(script_stage2[stage2_idx]);")
+    lines.append(
+        "    // Never panic on an out-of-enum table value (fail to the UCD default)."
+    )
+    lines.append(
+        "    return std.enums.fromInt(Script, script_stage2[stage2_idx]) orelse .Unknown;"
+    )
     lines.append("}")
     lines.append("")
 
@@ -1090,11 +1158,14 @@ def generate_zig_scripts_table(scripts: Dict[int, str]) -> str:
     lines.append("}")
     lines.append("")
 
-    lines.append("/// Checks if a string contains only characters from the given script (plus Common/Inherited)")
+    lines.append(
+        "/// Checks if a string contains only characters from the given script (plus Common/Inherited)"
+    )
     lines.append("pub fn isScriptHomogeneous(text: []const u8, script: Script) bool {")
-    lines.append("    const std = @import(\"std\");")
-    lines.append("    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };")
-    lines.append("    while (iter.nextCodepoint()) |cp| {")
+    lines.append(
+        "    var iter = types.strict_utf8.Iterator.init(text) catch return false;"
+    )
+    lines.append("    while (iter.next()) |cp| {")
     lines.append("        const s = getScript(cp);")
     lines.append("        if (s != script and s != .Common and s != .Inherited) {")
     lines.append("            return false;")
@@ -1111,23 +1182,24 @@ def generate_zig_scripts_table(scripts: Dict[int, str]) -> str:
 # Line Breaking (UAX #14)
 # ============================================================================
 
-def parse_line_break(data: str) -> Dict[int, str]:
+
+def parse_line_break(data: str) -> dict[int, str]:
     """Parse LineBreak.txt into a dictionary of code point -> line break class."""
     lb_classes = {}
-    for line in data.split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        parts = line.split(';')
+        parts = line.split(";")
         if len(parts) < 2:
             continue
 
         range_part = parts[0].strip()
         lb_class = parts[1].strip()
 
-        if '..' in range_part:
-            start, end = range_part.split('..')
+        if ".." in range_part:
+            start, end = range_part.split("..")
             for cp in range(int(start, 16), int(end, 16) + 1):
                 lb_classes[cp] = lb_class
         else:
@@ -1136,15 +1208,15 @@ def parse_line_break(data: str) -> Dict[int, str]:
     return lb_classes
 
 
-def generate_zig_line_break_table(lb_classes: Dict[int, str]) -> str:
+def generate_zig_line_break_table(lb_classes: dict[int, str]) -> str:
     """Generate Zig source for line breaking properties."""
     lines = []
     lines.append("//! Generated Unicode Line Break Properties (UAX #14)")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const std = @import(\"std\");")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const std = @import("std");')
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
 
@@ -1200,7 +1272,7 @@ def generate_zig_line_break_table(lb_classes: Dict[int, str]) -> str:
     lines.append(f"/// Stage 1 block index ({len(stage1)} entries)")
     lines.append("const lb_stage1 = [_]u16{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1208,7 +1280,7 @@ def generate_zig_line_break_table(lb_classes: Dict[int, str]) -> str:
     lines.append(f"/// Stage 2 line break class values ({len(stage2)} entries)")
     lines.append("const lb_stage2 = [_]u8{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1222,7 +1294,12 @@ def generate_zig_line_break_table(lb_classes: Dict[int, str]) -> str:
     lines.append("    const offset = @as(usize, cp & 0xFF);")
     lines.append("    const stage2_idx = lb_stage1[block] + offset;")
     lines.append("    if (stage2_idx >= lb_stage2.len) return .XX;")
-    lines.append("    return @enumFromInt(lb_stage2[stage2_idx]);")
+    lines.append(
+        "    // Never panic on an out-of-enum table value (fail to the UCD default)."
+    )
+    lines.append(
+        "    return std.enums.fromInt(LineBreakClass, lb_stage2[stage2_idx]) orelse .XX;"
+    )
     lines.append("}")
     lines.append("")
 
@@ -1233,23 +1310,24 @@ def generate_zig_line_break_table(lb_classes: Dict[int, str]) -> str:
 # Bidirectional Algorithm (UAX #9)
 # ============================================================================
 
-def parse_bidi_class(data: str) -> Dict[int, str]:
+
+def parse_bidi_class(data: str) -> dict[int, str]:
     """Parse DerivedBidiClass.txt or extract from UnicodeData.txt."""
     bidi_classes = {}
-    for line in data.split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        parts = line.split(';')
+        parts = line.split(";")
         if len(parts) < 2:
             continue
 
         range_part = parts[0].strip()
         bidi = parts[1].strip()
 
-        if '..' in range_part:
-            start, end = range_part.split('..')
+        if ".." in range_part:
+            start, end = range_part.split("..")
             for cp in range(int(start, 16), int(end, 16) + 1):
                 bidi_classes[cp] = bidi
         else:
@@ -1258,15 +1336,15 @@ def parse_bidi_class(data: str) -> Dict[int, str]:
     return bidi_classes
 
 
-def generate_zig_bidi_table(bidi_classes: Dict[int, str]) -> str:
+def generate_zig_bidi_table(bidi_classes: dict[int, str]) -> str:
     """Generate Zig source for bidirectional properties."""
     lines = []
     lines.append("//! Generated Unicode Bidirectional Properties (UAX #9)")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const std = @import(\"std\");")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const std = @import("std");')
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
 
@@ -1287,7 +1365,7 @@ def generate_zig_bidi_table(bidi_classes: Dict[int, str]) -> str:
     num_blocks = (MAX_CP // BLOCK_SIZE) + 1
 
     class_to_id = {c: i for i, c in enumerate(unique_classes)}
-    default_id = class_to_id.get('L', 0)  # Default to Left-to-Right
+    default_id = class_to_id.get("L", 0)  # Default to Left-to-Right
 
     stage2_blocks = []
     stage1 = []
@@ -1320,7 +1398,7 @@ def generate_zig_bidi_table(bidi_classes: Dict[int, str]) -> str:
     lines.append(f"/// Stage 1 block index ({len(stage1)} entries)")
     lines.append("const bidi_stage1 = [_]u16{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1328,7 +1406,7 @@ def generate_zig_bidi_table(bidi_classes: Dict[int, str]) -> str:
     lines.append(f"/// Stage 2 bidi class values ({len(stage2)} entries)")
     lines.append("const bidi_stage2 = [_]u8{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1342,7 +1420,12 @@ def generate_zig_bidi_table(bidi_classes: Dict[int, str]) -> str:
     lines.append("    const offset = @as(usize, cp & 0xFF);")
     lines.append("    const stage2_idx = bidi_stage1[block] + offset;")
     lines.append("    if (stage2_idx >= bidi_stage2.len) return .L;")
-    lines.append("    return @enumFromInt(bidi_stage2[stage2_idx]);")
+    lines.append(
+        "    // Never panic on an out-of-enum table value (fail to the UCD default)."
+    )
+    lines.append(
+        "    return std.enums.fromInt(BidiClass, bidi_stage2[stage2_idx]) orelse .L;"
+    )
     lines.append("}")
     lines.append("")
 
@@ -1361,8 +1444,10 @@ def generate_zig_bidi_table(bidi_classes: Dict[int, str]) -> str:
 
     lines.append("/// Gets the base direction for a string (first strong character)")
     lines.append("pub fn getBaseDirection(text: []const u8) ?BidiClass {")
-    lines.append("    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };")
-    lines.append("    while (iter.nextCodepoint()) |cp| {")
+    lines.append(
+        "    var iter = types.strict_utf8.Iterator.init(text) catch return null;"
+    )
+    lines.append("    while (iter.next()) |cp| {")
     lines.append("        const class = getBidiClass(cp);")
     lines.append("        if (isStrong(class)) {")
     lines.append("            return class;")
@@ -1379,33 +1464,34 @@ def generate_zig_bidi_table(bidi_classes: Dict[int, str]) -> str:
 # Identifier Syntax (UAX #31)
 # ============================================================================
 
-def parse_derived_core_properties(data: str) -> Tuple[Set[int], Set[int]]:
+
+def parse_derived_core_properties(data: str) -> tuple[set[int], set[int]]:
     """Parse DerivedCoreProperties.txt for XID_Start and XID_Continue."""
     xid_start = set()
     xid_continue = set()
 
-    for line in data.split('\n'):
-        line = line.split('#')[0].strip()
+    for line in data.split("\n"):
+        line = line.split("#")[0].strip()
         if not line:
             continue
 
-        parts = line.split(';')
+        parts = line.split(";")
         if len(parts) < 2:
             continue
 
         range_part = parts[0].strip()
         prop = parts[1].strip()
 
-        if prop not in ('XID_Start', 'XID_Continue'):
+        if prop not in ("XID_Start", "XID_Continue"):
             continue
 
-        if '..' in range_part:
-            start, end = range_part.split('..')
+        if ".." in range_part:
+            start, end = range_part.split("..")
             cps = range(int(start, 16), int(end, 16) + 1)
         else:
             cps = [int(range_part, 16)]
 
-        if prop == 'XID_Start':
+        if prop == "XID_Start":
             xid_start.update(cps)
         else:
             xid_continue.update(cps)
@@ -1413,15 +1499,15 @@ def parse_derived_core_properties(data: str) -> Tuple[Set[int], Set[int]]:
     return xid_start, xid_continue
 
 
-def generate_zig_identifier_table(xid_start: Set[int], xid_continue: Set[int]) -> str:
+def generate_zig_identifier_table(xid_start: set[int], xid_continue: set[int]) -> str:
     """Generate Zig source for identifier syntax properties."""
     lines = []
     lines.append("//! Generated Unicode Identifier Properties (UAX #31)")
     lines.append("//! Unicode version: " + UNICODE_VERSION)
     lines.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
     lines.append("")
-    lines.append("const std = @import(\"std\");")
-    lines.append("const types = @import(\"types\");")
+    lines.append('const std = @import("std");')
+    lines.append('const types = @import("types");')
     lines.append("const Codepoint = types.Codepoint;")
     lines.append("")
 
@@ -1465,7 +1551,7 @@ def generate_zig_identifier_table(xid_start: Set[int], xid_continue: Set[int]) -
     lines.append(f"/// Stage 1 block index ({len(stage1)} entries)")
     lines.append("const id_stage1 = [_]u16{")
     for i in range(0, len(stage1), 16):
-        chunk = stage1[i:i+16]
+        chunk = stage1[i : i + 16]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1474,7 +1560,7 @@ def generate_zig_identifier_table(xid_start: Set[int], xid_continue: Set[int]) -
     lines.append("/// Bit 0: XID_Start, Bit 1: XID_Continue")
     lines.append("const id_stage2 = [_]u8{")
     for i in range(0, len(stage2), 32):
-        chunk = stage2[i:i+32]
+        chunk = stage2[i : i + 32]
         lines.append("    " + ", ".join(f"{x}" for x in chunk) + ",")
     lines.append("};")
     lines.append("")
@@ -1510,14 +1596,16 @@ def generate_zig_identifier_table(xid_start: Set[int], xid_continue: Set[int]) -
     lines.append("pub fn isValidIdentifier(text: []const u8) bool {")
     lines.append("    if (text.len == 0) return false;")
     lines.append("")
-    lines.append("    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };")
+    lines.append(
+        "    var iter = types.strict_utf8.Iterator.init(text) catch return false;"
+    )
     lines.append("")
     lines.append("    // First character must be XID_Start")
-    lines.append("    const first = iter.nextCodepoint() orelse return false;")
+    lines.append("    const first = iter.next() orelse return false;")
     lines.append("    if (!isXidStart(first)) return false;")
     lines.append("")
     lines.append("    // Remaining characters must be XID_Continue")
-    lines.append("    while (iter.nextCodepoint()) |cp| {")
+    lines.append("    while (iter.next()) |cp| {")
     lines.append("        if (!isXidContinue(cp)) return false;")
     lines.append("    }")
     lines.append("")
@@ -1529,7 +1617,7 @@ def generate_zig_identifier_table(xid_start: Set[int], xid_continue: Set[int]) -
 
 
 def main():
-    print(f"Unicode Character Database Table Generator")
+    print("Unicode Character Database Table Generator")
     print(f"Unicode version: {UNICODE_VERSION}")
     print()
 
@@ -1622,57 +1710,61 @@ def main():
     print(f"Generating Zig source files in {output_dir}...")
 
     ccc_zig = generate_zig_ccc_table(ccc_stage1, ccc_stage2)
-    with open(os.path.join(output_dir, "ccc.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "ccc.zig"), "w") as f:
         f.write(ccc_zig)
     print(f"  Generated ccc.zig ({len(ccc_zig)} bytes)")
 
     decomp_zig = generate_zig_decomposition_table(decompositions)
-    with open(os.path.join(output_dir, "decomposition.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "decomposition.zig"), "w") as f:
         f.write(decomp_zig)
     print(f"  Generated decomposition.zig ({len(decomp_zig)} bytes)")
 
     comp_zig = generate_zig_composition_table(compositions)
-    with open(os.path.join(output_dir, "composition.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "composition.zig"), "w") as f:
         f.write(comp_zig)
     print(f"  Generated composition.zig ({len(comp_zig)} bytes)")
 
     gc_zig = generate_zig_general_category_table(gc_stage1, gc_stage2)
-    with open(os.path.join(output_dir, "general_category.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "general_category.zig"), "w") as f:
         f.write(gc_zig)
     print(f"  Generated general_category.zig ({len(gc_zig)} bytes)")
 
     gb_zig = generate_zig_grapheme_break_table(gb_stage1, gb_stage2)
-    with open(os.path.join(output_dir, "grapheme_break.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "grapheme_break.zig"), "w") as f:
         f.write(gb_zig)
     print(f"  Generated grapheme_break.zig ({len(gb_zig)} bytes)")
 
-    nfc_qc_zig = generate_zig_qc_table(nfc_qc_stage1, nfc_qc_stage2, "NFC_QC", "getNfcQc")
-    with open(os.path.join(output_dir, "nfc_qc.zig"), 'w') as f:
+    nfc_qc_zig = generate_zig_qc_table(
+        nfc_qc_stage1, nfc_qc_stage2, "NFC_QC", "getNfcQc"
+    )
+    with open(os.path.join(output_dir, "nfc_qc.zig"), "w") as f:
         f.write(nfc_qc_zig)
     print(f"  Generated nfc_qc.zig ({len(nfc_qc_zig)} bytes)")
 
-    nfkc_qc_zig = generate_zig_qc_table(nfkc_qc_stage1, nfkc_qc_stage2, "NFKC_QC", "getNfkcQc")
-    with open(os.path.join(output_dir, "nfkc_qc.zig"), 'w') as f:
+    nfkc_qc_zig = generate_zig_qc_table(
+        nfkc_qc_stage1, nfkc_qc_stage2, "NFKC_QC", "getNfkcQc"
+    )
+    with open(os.path.join(output_dir, "nfkc_qc.zig"), "w") as f:
         f.write(nfkc_qc_zig)
     print(f"  Generated nfkc_qc.zig ({len(nfkc_qc_zig)} bytes)")
 
     scripts_zig = generate_zig_scripts_table(scripts)
-    with open(os.path.join(output_dir, "scripts.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "scripts.zig"), "w") as f:
         f.write(scripts_zig)
     print(f"  Generated scripts.zig ({len(scripts_zig)} bytes)")
 
     lb_zig = generate_zig_line_break_table(lb_classes)
-    with open(os.path.join(output_dir, "line_break.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "line_break.zig"), "w") as f:
         f.write(lb_zig)
     print(f"  Generated line_break.zig ({len(lb_zig)} bytes)")
 
     bidi_zig = generate_zig_bidi_table(bidi_classes)
-    with open(os.path.join(output_dir, "bidi.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "bidi.zig"), "w") as f:
         f.write(bidi_zig)
     print(f"  Generated bidi.zig ({len(bidi_zig)} bytes)")
 
     id_zig = generate_zig_identifier_table(xid_start, xid_continue)
-    with open(os.path.join(output_dir, "identifier.zig"), 'w') as f:
+    with open(os.path.join(output_dir, "identifier.zig"), "w") as f:
         f.write(id_zig)
     print(f"  Generated identifier.zig ({len(id_zig)} bytes)")
 

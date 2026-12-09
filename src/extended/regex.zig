@@ -37,6 +37,9 @@
 
 const std = @import("std");
 const categories = @import("categories");
+/// Core types module (strict UTF-8). Regex input that is not valid UTF-8
+/// never matches and makes the allocating helpers return error.InvalidUtf8.
+const strict_utf8 = @import("types").strict_utf8;
 
 // Sub-module imports
 const types = @import("regex_types.zig");
@@ -128,12 +131,14 @@ pub const Regex = struct {
 
     /// Find first match in input
     pub fn find(self: Self, input: []const u8) ?Match {
+        if (!strict_utf8.isValid(input)) return null;
         var vm = VM.init(self.toCompiledPattern(), input);
         return vm.execute();
     }
 
     /// Find match at exact position
     pub fn matchAt(self: Self, input: []const u8, pos: usize) ?Match {
+        if (!strict_utf8.isValid(input)) return null;
         var vm = VM.init(self.toCompiledPattern(), input);
         vm.anchored = true;
         vm.start_pos = pos;
@@ -155,12 +160,15 @@ pub const Regex = struct {
         return MatchIterator{
             .regex = self,
             .input = input,
-            .pos = 0,
+            // Malformed UTF-8 yields no matches (exhausted iterator).
+            .pos = if (strict_utf8.isValid(input)) 0 else input.len + 1,
         };
     }
 
     /// Replace first match
     pub fn replaceFirst(self: Self, allocator: std.mem.Allocator, input: []const u8, replacement: []const u8) ![]u8 {
+        try strict_utf8.validate(input);
+        try strict_utf8.validate(replacement);
         if (self.find(input)) |m| {
             var result: std.ArrayListUnmanaged(u8) = .empty;
             errdefer result.deinit(allocator);
@@ -176,6 +184,8 @@ pub const Regex = struct {
 
     /// Replace all matches
     pub fn replaceAll(self: Self, allocator: std.mem.Allocator, input: []const u8, replacement: []const u8) ![]u8 {
+        try strict_utf8.validate(input);
+        try strict_utf8.validate(replacement);
         var result: std.ArrayListUnmanaged(u8) = .empty;
         errdefer result.deinit(allocator);
 
@@ -194,6 +204,7 @@ pub const Regex = struct {
 
     /// Split input by pattern
     pub fn split(self: Self, allocator: std.mem.Allocator, input: []const u8) ![][]const u8 {
+        try strict_utf8.validate(input);
         var parts: std.ArrayListUnmanaged([]const u8) = .empty;
         errdefer parts.deinit(allocator);
 

@@ -109,7 +109,7 @@ pub fn fieldsFunc(
     errdefer result.deinit(allocator);
     try result.ensureTotalCapacity(allocator, if (str.len > 0) str.len / 4 + 1 else 1);
 
-    var iter = utf8.iterator(str);
+    var iter = try utf8.iterator(str);
     var field_start: ?usize = null;
 
     while (iter.nextWithIndex()) |item| {
@@ -165,7 +165,7 @@ pub fn splitAfterN(allocator: std.mem.Allocator, str: []const u8, sep: []const u
         errdefer result.deinit(allocator);
         try result.ensureTotalCapacity(allocator, if (str.len > 0) str.len / 4 + 1 else 1);
 
-        var iter = grapheme.iterator(str);
+        var iter = try grapheme.iterator(str);
         var count: isize = 0;
         while (iter.next()) |cluster| {
             if (n > 0 and count >= n - 1) {

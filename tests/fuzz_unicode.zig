@@ -300,6 +300,8 @@ fn checkOne(gpa: std.mem.Allocator, x: []const u8) !void {
 
     try checkWidth(x, valid);
     try checkLegacy(gpa, x, valid);
+    try checkBidi(gpa, x, valid);
+    try checkIdna(gpa, x, valid);
 
     // Predicates fail closed on malformed input.
     if (!valid) {
@@ -398,4 +400,66 @@ fn checkLegacy(gpa: std.mem.Allocator, x: []const u8, valid: bool) !void {
     for ([_]s.japanese_encoding.JapaneseEncoding{ .ShiftJIS, .EUCJP }) |c| try checkLegacyCodec(gpa, c, x, valid);
     for ([_]s.korean_encoding.KoreanEncoding{ .EUCKR, .CP949 }) |c| try checkLegacyCodec(gpa, c, x, valid);
     for ([_]s.big5.Big5Encoding{ .Big5, .Big5HKSCS }) |c| try checkLegacyCodec(gpa, c, x, valid);
+}
+
+/// UAX #9 (FREYA-1942): strict refusal; one level per code point; the
+/// visual order is a permutation of the elements not removed by X9.
+fn checkBidi(gpa: std.mem.Allocator, x: []const u8, valid: bool) !void {
+    for ([_]s.bidi.Paragraph{ .auto, .ltr, .rtl }) |p| {
+        var r = s.bidi.resolve(gpa, x, p) catch |e| {
+            try testing.expect(!valid);
+            return testing.expectEqual(error.InvalidUtf8, e);
+        };
+        defer r.deinit(gpa);
+        try testing.expect(valid);
+        try testing.expectEqual(s.countCodepoints(x).?, r.levels.len);
+        if (p == .ltr) try testing.expectEqual(@as(u8, 0), r.paragraph_level);
+        if (p == .rtl) try testing.expectEqual(@as(u8, 1), r.paragraph_level);
+        var kept: usize = 0;
+        for (r.levels) |l| {
+            if (l == s.bidi.removed) continue;
+            try testing.expect(l <= s.bidi.max_depth + 1);
+            kept += 1;
+        }
+        const order = try r.visualOrder(gpa);
+        defer gpa.free(order);
+        try testing.expectEqual(kept, order.len);
+        const seen = try gpa.alloc(bool, r.levels.len);
+        defer gpa.free(seen);
+        @memset(seen, false);
+        for (order) |i| {
+            try testing.expect(r.levels[i] != s.bidi.removed and !seen[i]);
+            seen[i] = true;
+        }
+    }
+}
+
+/// UTS #46 (FREYA-1942): toAscii output is ASCII without path syntax,
+/// idempotent, and round-trips through toUnicode.
+fn checkIdna(gpa: std.mem.Allocator, x: []const u8, valid: bool) !void {
+    if (s.idna.toUnicodeReport(gpa, x, .{})) |r_const| {
+        var r = r_const;
+        r.deinit(gpa);
+        try testing.expect(valid);
+    } else |e| switch (e) {
+        error.InvalidUtf8 => try testing.expect(!valid),
+        else => return e,
+    }
+    const a = s.idna.toAscii(gpa, x, .{}) catch |e| {
+        return testing.expectEqual(error.InvalidDomain, e);
+    };
+    defer gpa.free(a);
+    try testing.expect(valid);
+    for (a) |c| {
+        try testing.expect(c > 0 and c < 0x80);
+        try testing.expect(c != '/' and c != '\\');
+    }
+    const again = try s.idna.toAscii(gpa, a, .{});
+    defer gpa.free(again);
+    try testing.expectEqualStrings(a, again);
+    const u = try s.idna.toUnicode(gpa, a, .{});
+    defer gpa.free(u);
+    const back = try s.idna.toAscii(gpa, u, .{});
+    defer gpa.free(back);
+    try testing.expectEqualStrings(a, back);
 }

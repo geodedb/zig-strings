@@ -380,6 +380,16 @@ pub fn build(b: *std.Build) void {
         .{ .name = "normalization", .module = normalization_mod },
         .{ .name = "ucd_security", .module = ucd_security_mod },
     });
+    const punycode_mod = addLibModule(b, target, optimize, "punycode", "src/encoding/punycode.zig", &.{});
+    const ucd_idna_mod = addLibModule(b, target, optimize, "ucd_idna", "src/unicode/data/idna_tables.zig", &.{});
+    const idna_deps = [_]std.Build.Module.Import{
+        .{ .name = "normalization", .module = normalization_mod },
+        .{ .name = "categories", .module = categories_mod },
+        .{ .name = "ucd_bidi", .module = ucd_bidi_mod },
+        .{ .name = "punycode", .module = punycode_mod },
+        .{ .name = "ucd_idna", .module = ucd_idna_mod },
+    };
+    const idna_mod = addLibModule(b, target, optimize, "idna", "src/unicode/idna.zig", &idna_deps);
     const ucd_width_mod = addLibModule(b, target, optimize, "ucd_width", "src/unicode/data/width_tables.zig", &.{});
     const width_mod = addLibModule(b, target, optimize, "width", "src/unicode/width.zig", &.{
         .{ .name = "types", .module = types_mod },
@@ -492,6 +502,8 @@ pub fn build(b: *std.Build) void {
         .{ .name = "case", .module = case_mod },
         .{ .name = "security", .module = security_mod },
         .{ .name = "width", .module = width_mod },
+        .{ .name = "punycode", .module = punycode_mod },
+        .{ .name = "idna", .module = idna_mod },
         .{ .name = "collation", .module = collation_mod },
         .{ .name = "scripts", .module = scripts_mod },
         .{ .name = "line_break", .module = line_break_mod },
@@ -664,6 +676,8 @@ pub fn build(b: *std.Build) void {
         .{ .name = "ucd_grapheme_break", .module = ucd_grapheme_break_mod },
         .{ .name = "ucd_incb", .module = ucd_incb_mod },
     })).step);
+    test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/idna.zig", &idna_deps)).step);
+    test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/encoding/punycode.zig", &.{})).step);
     test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/width.zig", &.{
         .{ .name = "types", .module = types_mod },
         .{ .name = "categories", .module = categories_mod },

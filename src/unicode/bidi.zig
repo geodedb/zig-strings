@@ -7,8 +7,9 @@
 //! including detection of text direction, BiDi properties, and identification
 //! of dangerous BiDi override/isolate characters (U+202A-U+202E, U+2066-U+2069).
 //!
-//! Note: This is NOT a full UAX #9 implementation. It provides direction detection
-//! and simple run analysis but does not implement the full Bidirectional Algorithm.
+//! The full Unicode Bidirectional Algorithm (UAX #9) is `resolve` /
+//! `resolveClasses` (levels) and `Resolution.visualOrder` (reordering),
+//! conformance-tested against BidiTest.txt and BidiCharacterTest.txt.
 
 const std = @import("std");
 const types = @import("types");
@@ -18,6 +19,38 @@ pub const Codepoint = types.Codepoint;
 
 /// Unicode Bidirectional Character Types
 pub const BidiClass = ucd_bidi.BidiClass;
+
+const uba = @import("bidi_uba.zig");
+pub const Paragraph = uba.Paragraph;
+pub const Resolution = uba.Resolution;
+pub const max_depth = uba.max_depth;
+/// Level of characters removed by rule X9 (not shown, not reordered).
+pub const removed = uba.removed;
+
+/// UAX #9 over Bidi_Class values (no code points, so rule N0 bracket
+/// pairing does not apply). Levels are per element.
+pub fn resolveClasses(gpa: std.mem.Allocator, classes: []const BidiClass, para: Paragraph) !Resolution {
+    return uba.resolveImpl(gpa, classes, null, para);
+}
+
+/// UAX #9 over UTF-8 text, one level per code point. Refuses malformed
+/// UTF-8 (error.InvalidUtf8). Paragraph separators split paragraphs (P1);
+/// each paragraph is laid out as one line.
+pub fn resolve(gpa: std.mem.Allocator, utf8: []const u8, para: Paragraph) !Resolution {
+    if (!std.unicode.utf8ValidateSlice(utf8)) return error.InvalidUtf8;
+    const n = std.unicode.utf8CountCodepoints(utf8) catch return error.InvalidUtf8;
+    const cps = try gpa.alloc(u21, n);
+    defer gpa.free(cps);
+    const cls = try gpa.alloc(BidiClass, n);
+    defer gpa.free(cls);
+    var it = std.unicode.Utf8View.initUnchecked(utf8).iterator();
+    var i: usize = 0;
+    while (it.nextCodepoint()) |cp| : (i += 1) {
+        cps[i] = cp;
+        cls[i] = ucd_bidi.getBidiClass(cp);
+    }
+    return uba.resolveImpl(gpa, cls, cps, para);
+}
 
 /// Gets the Bidi Class for a code point
 pub fn getBidiClass(cp: Codepoint) BidiClass {

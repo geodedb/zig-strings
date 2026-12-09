@@ -180,7 +180,15 @@ test "UTS #46: refusals that keep path syntax out" {
     const gpa = testing.allocator;
     // Full-width solidus and fraction slash must never produce '/'.
     try testing.expectError(error.InvalidDomain, I.toAscii(gpa, "a\u{FF0F}b.com", .{}));
-    try testing.expectError(error.InvalidDomain, I.toAscii(gpa, "a\u{2044}b.com", .{}));
+    // U+2044 FRACTION SLASH is valid in UTS #46 (NV8): it stays a
+    // Punycode label and never becomes '/'.
+    const frac = try I.toAscii(gpa, "a\u{2044}b.com", .{});
+    defer gpa.free(frac);
+    try testing.expectEqualStrings("xn--ab-c6t.com", frac);
+    try testing.expect(std.mem.indexOfScalar(u8, frac, '/') == null);
+    // Empty labels are refused; a trailing root label is allowed.
+    try testing.expectError(error.InvalidDomain, I.toAscii(gpa, "a..b", .{}));
+    try testing.expectError(error.InvalidDomain, I.toAscii(gpa, "", .{}));
     try testing.expectError(error.InvalidDomain, I.toAscii(gpa, "a\x00b.com", .{}));
     try testing.expectError(error.InvalidDomain, I.toAscii(gpa, "a\xC3.com", .{}));
     // Ideographic full stop is a label separator.

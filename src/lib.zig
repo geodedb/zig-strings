@@ -110,6 +110,12 @@ pub const security = @import("security");
 /// code point widths, grapheme-cluster string widths (FREYA-1941).
 pub const width = @import("width");
 
+/// RFC 3492 Punycode (strict) (FREYA-1942).
+pub const punycode = @import("punycode");
+
+/// UTS #46 IDNA processing: strict toAscii / toUnicode (FREYA-1942).
+pub const idna = @import("idna");
+
 /// Line breaking (UAX #14)
 pub const line_break = @import("line_break");
 

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+Unicode Bidirectional Algorithm (UAX #9) and IDNA (UTS #46) (FREYA-1942).
+Data is Unicode 17.0.0.
+
+### Added
+
+- `bidi`: the full Unicode Bidirectional Algorithm:
+  - `resolve(alloc, utf8, paragraph)` gives one level per code point and
+    refuses malformed UTF-8;
+  - `resolveClasses(alloc, classes, paragraph)` works on Bidi_Class values;
+  - `Resolution.visualOrder` returns the L2 visual order, leaving out the
+    elements removed by X9.
+  - It covers P2-P3, X1-X10 (isolates, depth 125, overflow), W1-W7, N0 (paired
+    brackets from BidiBrackets.txt, canonical equivalents), N1-N2, I1-I2
+    and L1-L2. Paragraphs are split at B (P1), and each paragraph is one
+    line.
+  - It passes every line of BidiTest.txt (all three paragraph directions)
+    and BidiCharacterTest.txt. The files ship gzip-compressed and are
+    decompressed in the test.
+- `idna`: UTS #46 processing (IdnaMappingTable.txt, DerivedJoiningType.txt):
+  - strict `toAscii` and `toUnicode` refuse any error with
+    `error.InvalidDomain`;
+  - `toUnicodeReport` returns the processed text and an error flag, for
+    diagnostics only. Disallowed code points are kept as written, never
+    replaced with U+FFFD.
+  - The defaults are the strict ones: UseSTD3ASCIIRules, CheckHyphens,
+    CheckJoiners (RFC 5892 CONTEXTJ), CheckBidi (RFC 5893), nontransitional
+    processing, and VerifyDnsLength for toAscii.
+  - It passes IdnaTestV2.txt for toUnicode, toAsciiN and toAsciiT. Lines
+    whose source holds an unpaired surrogate are skipped, as the file
+    permits, because such input cannot be valid UTF-8.
+- `punycode`: strict RFC 3492 `encode` / `decode`. Decode refuses invalid
+  digits, overflow, non-scalar results, non-ASCII input and a leading
+  delimiter.
+- Fuzz properties:
+  - bidi: the level count matches the input, and the visual order is a
+    permutation of the elements not removed by X9;
+  - `idna.toAscii`: the output is ASCII without NUL, '/' or '\\', is
+    idempotent, and round-trips through `toUnicode`.
+
 ## [0.6.0] - 2026-12-09
 
 Display width (UAX #11, FREYA-1941) and strict legacy encodings. Data is

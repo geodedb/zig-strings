@@ -715,6 +715,9 @@ pub fn build(b: *std.Build) void {
     const strict_utf8_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/strict_utf8.zig", &strings_import));
     test_integration_step.dependOn(&strict_utf8_run.step);
     test_step.dependOn(&strict_utf8_run.step);
+    const ucd_conformance_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/ucd_conformance.zig", &strings_import));
+    test_integration_step.dependOn(&ucd_conformance_run.step);
+    test_step.dependOn(&ucd_conformance_run.step);
     const fuzz_unicode_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/fuzz_unicode.zig", &strings_import));
     test_integration_step.dependOn(&fuzz_unicode_run.step);
     test_step.dependOn(&fuzz_unicode_run.step);

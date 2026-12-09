@@ -1575,6 +1575,276 @@ def generate_zig_incb_table(incb: dict[int, str]) -> str:
     return "\n".join(lines)
 
 
+def _cps(field):
+    return [int(x, 16) for x in field.split()]
+
+
+def _ranges_of(path, prop_name):
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.split("#")[0].strip()
+            if not line:
+                continue
+            parts = [p.strip() for p in line.split(";")]
+            if len(parts) < 2 or parts[1] != prop_name:
+                continue
+            if ".." in parts[0]:
+                a, b = parts[0].split("..")
+                out.append((int(a, 16), int(b, 16)))
+            else:
+                c = int(parts[0], 16)
+                out.append((c, c))
+    out.sort()
+    merged = []
+    for a, b in out:
+        if merged and merged[-1][1] + 1 >= a:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def build_case_data(ucd):
+    lower, upper, title = {}, {}, {}
+    with open(f"{ucd}/UnicodeData.txt", encoding="utf-8") as f:
+        for line in f:
+            p = line.strip().split(";")
+            if len(p) < 15:
+                continue
+            cp = int(p[0], 16)
+            if p[12]:
+                upper[cp] = int(p[12], 16)
+            if p[13]:
+                lower[cp] = int(p[13], 16)
+            if p[14]:
+                title[cp] = int(p[14], 16)
+            elif p[12]:
+                title[cp] = int(p[12], 16)
+    fold_simple, fold_full = {}, {}
+    with open(f"{ucd}/CaseFolding.txt", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.split("#")[0].strip()
+            if not line:
+                continue
+            p = [x.strip() for x in line.split(";")]
+            cp, status, m = int(p[0], 16), p[1], _cps(p[2])
+            if status in ("C", "S"):
+                fold_simple[cp] = m[0]
+            if status in ("C", "F"):
+                fold_full[cp] = m
+    # Full (unconditional) special casings.
+    sp_lower, sp_title, sp_upper = {}, {}, {}
+    with open(f"{ucd}/SpecialCasing.txt", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.split("#")[0].strip()
+            if not line:
+                continue
+            p = [x.strip() for x in line.split(";")]
+            if len(p) >= 5 and p[4]:
+                continue  # conditional (language or context): not applied
+            cp = int(p[0], 16)
+            sp_lower[cp], sp_title[cp], sp_upper[cp] = (
+                _cps(p[1]),
+                _cps(p[2]),
+                _cps(p[3]),
+            )
+    nfkc_cf = {}
+    with open(f"{ucd}/DerivedNormalizationProps.txt", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.split("#")[0].strip()
+            if not line:
+                continue
+            p = [x.strip() for x in line.split(";")]
+            if len(p) < 3 or p[1] != "NFKC_CF":
+                continue
+            if ".." in p[0]:
+                a, b = p[0].split("..")
+                rng = range(int(a, 16), int(b, 16) + 1)
+            else:
+                rng = [int(p[0], 16)]
+            m = _cps(p[2])
+            for c in rng:
+                nfkc_cf[c] = m
+    return (
+        lower,
+        upper,
+        title,
+        fold_simple,
+        fold_full,
+        sp_lower,
+        sp_title,
+        sp_upper,
+        nfkc_cf,
+    )
+
+
+def _pairs(name, doc, d):
+    items = sorted(d.items())
+    out = [
+        f"/// {doc} ({len(items)} entries, sorted by code point).",
+        f"pub const {name} = [_]Pair{{",
+    ]
+    for k, v in items:
+        out.append(f"    .{{ .cp = 0x{k:04X}, .to = 0x{v:04X} }},")
+    out.append("};")
+    out.append("")
+    return out
+
+
+def _multi(name, doc, d, pool, pool_index):
+    items = sorted(d.items())
+    out = [
+        f"/// {doc} ({len(items)} entries, sorted by code point).",
+        f"pub const {name} = [_]Multi{{",
+    ]
+    for k, v in items:
+        key = tuple(v)
+        if key not in pool_index:
+            pool_index[key] = len(pool)
+            pool.extend(v)
+        out.append(
+            f"    .{{ .cp = 0x{k:04X}, .off = {pool_index[key]}, .len = {len(v)} }},"
+        )
+    out.append("};")
+    out.append("")
+    return out
+
+
+def generate_zig_case_props(ucd, version):
+    (
+        lower,
+        upper,
+        title,
+        fold_simple,
+        fold_full,
+        sp_lower,
+        sp_title,
+        sp_upper,
+        nfkc_cf,
+    ) = build_case_data(ucd)
+    # Only keep entries that differ from identity.
+    lower = {k: v for k, v in lower.items() if k != v}
+    upper = {k: v for k, v in upper.items() if k != v}
+    title = {k: v for k, v in title.items() if k != v}
+    full_fold = {k: v for k, v in fold_full.items() if len(v) > 1}
+    sp_lower = {k: v for k, v in sp_lower.items() if v != [k]}
+    sp_title = {k: v for k, v in sp_title.items() if v != [k]}
+    sp_upper = {k: v for k, v in sp_upper.items() if v != [k]}
+    # NFKC_CF: collapse runs that map to the empty string into ranges.
+    empty, nonempty = [], {}
+    for c in sorted(nfkc_cf):
+        m = nfkc_cf[c]
+        if m == [c]:
+            continue
+        if not m:
+            if empty and empty[-1][1] == c - 1:
+                empty[-1] = (empty[-1][0], c)
+            else:
+                empty.append((c, c))
+        else:
+            nonempty[c] = m
+    pool, pool_index = [], {}
+    L = []
+    L.append("//! Generated case mapping, case folding and NFKC_Casefold tables")
+    L.append("//! Unicode version: " + version)
+    L.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
+    L.append("//! Sources: UnicodeData.txt (simple case mappings), SpecialCasing.txt")
+    L.append("//! (unconditional entries only), CaseFolding.txt (C, S, F),")
+    L.append("//! DerivedNormalizationProps.txt (NFKC_CF).")
+    L.append("")
+    L.append("const Codepoint = u21;")
+    L.append("")
+    L.append("pub const Pair = struct { cp: Codepoint, to: Codepoint };")
+    L.append("pub const Multi = struct { cp: Codepoint, off: u16, len: u8 };")
+    L.append("pub const Range = struct { lo: Codepoint, hi: Codepoint };")
+    L.append("")
+    L += _pairs("simple_lower", "Simple_Lowercase_Mapping", lower)
+    L += _pairs("simple_upper", "Simple_Uppercase_Mapping", upper)
+    L += _pairs("simple_title", "Simple_Titlecase_Mapping", title)
+    L += _pairs("fold_simple", "Simple case folding (status C + S)", fold_simple)
+    L += _multi(
+        "fold_full",
+        "Full case folding (status F) where it differs from simple",
+        full_fold,
+        pool,
+        pool_index,
+    )
+    L += _multi(
+        "full_lower",
+        "Unconditional full lowercase (SpecialCasing)",
+        sp_lower,
+        pool,
+        pool_index,
+    )
+    L += _multi(
+        "full_title",
+        "Unconditional full titlecase (SpecialCasing)",
+        sp_title,
+        pool,
+        pool_index,
+    )
+    L += _multi(
+        "full_upper",
+        "Unconditional full uppercase (SpecialCasing)",
+        sp_upper,
+        pool,
+        pool_index,
+    )
+    L += _multi(
+        "nfkc_cf",
+        "NFKC_Casefold mapping to a non-empty string",
+        nonempty,
+        pool,
+        pool_index,
+    )
+    L.append(f"/// NFKC_Casefold maps these {len(empty)} ranges to the empty string.")
+    L.append("pub const nfkc_cf_empty = [_]Range{")
+    for a, b in empty:
+        L.append(f"    .{{ .lo = 0x{a:04X}, .hi = 0x{b:04X} }},")
+    L.append("};")
+    L.append("")
+    L.append(f"/// Shared pool of mapped code points ({len(pool)} entries).")
+    L.append("pub const pool = [_]Codepoint{")
+    for i in range(0, len(pool), 12):
+        L.append("    " + ", ".join(f"0x{c:04X}" for c in pool[i : i + 12]) + ",")
+    L.append("};")
+    L.append("")
+    assert len(pool) < 65536
+    return "\n".join(L)
+
+
+def generate_zig_props(ucd, version):
+    di = _ranges_of(f"{ucd}/DerivedCoreProperties.txt", "Default_Ignorable_Code_Point")
+    bc = _ranges_of(f"{ucd}/PropList.txt", "Bidi_Control")
+    jc = _ranges_of(f"{ucd}/PropList.txt", "Join_Control")
+    L = []
+    L.append("//! Generated binary property tables")
+    L.append("//! Unicode version: " + version)
+    L.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
+    L.append("")
+    L.append("const Codepoint = u21;")
+    L.append("")
+    L.append("pub const Range = struct { lo: Codepoint, hi: Codepoint };")
+    L.append("")
+    for name, doc, rs in (
+        (
+            "default_ignorable",
+            "Default_Ignorable_Code_Point (DerivedCoreProperties.txt)",
+            di,
+        ),
+        ("bidi_control", "Bidi_Control (PropList.txt)", bc),
+        ("join_control", "Join_Control (PropList.txt)", jc),
+    ):
+        L.append(f"/// {doc}: {len(rs)} ranges.")
+        L.append(f"pub const {name} = [_]Range{{")
+        for a, b in rs:
+            L.append(f"    .{{ .lo = 0x{a:04X}, .hi = 0x{b:04X} }},")
+        L.append("};")
+        L.append("")
+    return "\n".join(L)
+
+
 def generate_zig_identifier_table(xid_start: set[int], xid_continue: set[int]) -> str:
     """Generate Zig source for identifier syntax properties."""
     lines = []
@@ -1838,6 +2108,25 @@ def main():
     with open(os.path.join(output_dir, "bidi.zig"), "w") as f:
         f.write(bidi_zig)
     print(f"  Generated bidi.zig ({len(bidi_zig)} bytes)")
+
+    # Case and binary-property tables read the cached UCD files by path.
+    for name in (
+        "UnicodeData.txt",
+        "SpecialCasing.txt",
+        "CaseFolding.txt",
+        "DerivedNormalizationProps.txt",
+        "PropList.txt",
+        "DerivedCoreProperties.txt",
+    ):
+        download_file(name)
+    case_zig = generate_zig_case_props(CACHE_DIR, UNICODE_VERSION)
+    with open(os.path.join(output_dir, "case_props.zig"), "w") as f:
+        f.write(case_zig)
+    print(f"  Generated case_props.zig ({len(case_zig)} bytes)")
+    props_zig = generate_zig_props(CACHE_DIR, UNICODE_VERSION)
+    with open(os.path.join(output_dir, "props.zig"), "w") as f:
+        f.write(props_zig)
+    print(f"  Generated props.zig ({len(props_zig)} bytes)")
 
     incb_zig = generate_zig_incb_table(parse_incb(derived_props))
     with open(os.path.join(output_dir, "incb.zig"), "w") as f:

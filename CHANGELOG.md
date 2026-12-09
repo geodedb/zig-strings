@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+Generated case data and security properties (FREYA-1939). Before this
+release, case mapping was hand-coded for a few scripts:
+- CaseFolding.txt simple folding matched in only 200 of 1457 entries;
+- `toUpperString("ß")` returned "ßS";
+- `equalsIgnoreCase` ignored the one-to-many foldings.
+
+### Changed (behaviour; minor bump)
+
+- `toLower`, `toUpper`, `toTitle` and `caseFold` use the generated
+  UnicodeData/CaseFolding tables (Unicode 15.1, the same version as the
+  other tables). CaseFolding C+S is now 1457/1457.
+- `toLowerString`, `toUpperString` and `toTitleString` apply the full
+  mappings from the unconditional SpecialCasing.txt entries; for example,
+  "straße" -> "STRASSE". Context- and language-dependent rules
+  (Final_Sigma; tr, az and lt) are not applied.
+- `compareIgnoreCase` and `equalsIgnoreCase` use full case folding (C + F).
+  "straße" now equals "STRASSE", U+FB03 equals "ffi", and U+0130 equals
+  "i" + U+0307. Dotless i (U+0131) stays distinct from "i".
+  **Migration:** if you used `equalsIgnoreCase` for identity (usernames,
+  keys), re-check stored data. Strings that differed under the old partial
+  folding may now compare equal. For identifiers, prefer NFKC_Casefold
+  (below) together with a confusables check.
+
+### Added
+
+- `case.caseFoldFull`, `toLowerFull`, `toUpperFull` and `toTitleFull`.
+  Each writes 1 to 3 code points into a caller buffer, with no allocation.
+- `case.caseFoldInto(input, out)` folds without allocating. It returns
+  `error.InvalidUtf8` or `error.NoSpaceLeft`.
+- `case.caseFoldString` is the allocating variant.
+- `case.nfkcCasefoldMapping(cp)` gives the per-code-point NFKC_CF mapping
+  from DerivedNormalizationProps. An empty result means the code point is
+  removed, as with ZWSP and soft hyphen. The full toNFKC_Casefold(X), which
+  is NFC(map(NFD(X))), needs the conformant normalizer from FREYA-1938.
+- The `props` module (also `strings.props`) provides
+  `isDefaultIgnorable`, `isBidiControl`, `isJoinControl`,
+  `containsDefaultIgnorable` and `containsBidiControl`. The `contains*`
+  functions fail closed on malformed UTF-8.
+- Generated tables `src/unicode/data/case_props.zig` and `props.zig` come
+  from `tools/generate_ucd.py`. Regeneration is byte-identical after
+  `zig fmt`.
+- `tests/ucd_conformance.zig` now also embeds the unmodified CaseFolding.txt
+  and SpecialCasing.txt, and checks C+S and C+F folding plus the
+  unconditional full mappings exactly. It also has NFKC_CF spot checks and
+  a 20,000-case fuzz test for fold idempotence.
+- `tests/ucd/` is excluded from the whitespace pre-commit hooks, so the UCD
+  files stay byte-identical to unicode.org.
+
 ## [0.2.1] - 2026-12-09
 
 ### Fixed

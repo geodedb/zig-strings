@@ -93,6 +93,8 @@ pub const sentence = @import("sentence");
 
 /// Case mapping and folding
 pub const case = @import("case");
+/// Binary properties: Default_Ignorable, Bidi_Control, Join_Control.
+pub const props = @import("props");
 
 /// Unicode Collation Algorithm (UTS #10)
 pub const collation = @import("collation");

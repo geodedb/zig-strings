@@ -196,7 +196,14 @@ pub fn build(b: *std.Build) void {
         .{ .name = "categories", .module = categories_mod },
     });
 
+    const ucd_case_mod = addLibModule(b, target, optimize, "ucd_case", "src/unicode/data/case_props.zig", &.{});
+    const ucd_props_mod = addLibModule(b, target, optimize, "ucd_props", "src/unicode/data/props.zig", &.{});
+    const props_mod = addLibModule(b, target, optimize, "props", "src/unicode/props.zig", &.{
+        .{ .name = "types", .module = types_mod },
+        .{ .name = "ucd_props", .module = ucd_props_mod },
+    });
     const case_mod = addLibModule(b, target, optimize, "case", "src/unicode/case.zig", &.{
+        .{ .name = "ucd_case", .module = ucd_case_mod },
         .{ .name = "types", .module = types_mod },
         .{ .name = "codepoint", .module = codepoint_mod },
         .{ .name = "categories", .module = categories_mod },
@@ -463,6 +470,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "grapheme", .module = grapheme_mod },
         .{ .name = "word", .module = word_mod },
         .{ .name = "sentence", .module = sentence_mod },
+        .{ .name = "props", .module = props_mod },
         .{ .name = "case", .module = case_mod },
         .{ .name = "collation", .module = collation_mod },
         .{ .name = "scripts", .module = scripts_mod },
@@ -628,8 +636,13 @@ pub fn build(b: *std.Build) void {
         .{ .name = "ucd_grapheme_break", .module = ucd_grapheme_break_mod },
         .{ .name = "ucd_incb", .module = ucd_incb_mod },
     })).step);
+    test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/props.zig", &.{
+        .{ .name = "types", .module = types_mod },
+        .{ .name = "ucd_props", .module = ucd_props_mod },
+    })).step);
     test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/case.zig", &.{
         .{ .name = "types", .module = types_mod },
+        .{ .name = "ucd_case", .module = ucd_case_mod },
         .{ .name = "codepoint", .module = codepoint_mod },
         .{ .name = "categories", .module = categories_mod },
         .{ .name = "simd", .module = simd_mod },

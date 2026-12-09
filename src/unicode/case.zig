@@ -11,6 +11,7 @@ const types = @import("types");
 const codepoint_mod = @import("codepoint");
 const categories = @import("categories");
 const simd = @import("simd");
+const ucd_case = @import("ucd_case");
 
 pub const Codepoint = types.Codepoint;
 pub const CaseType = types.CaseType;
@@ -27,160 +28,134 @@ pub fn getCaseType(cp: Codepoint) CaseType {
     };
 }
 
-/// Converts a code point to lowercase
+/// Simple lowercase mapping (UnicodeData.txt field 13).
 pub fn toLower(cp: Codepoint) Codepoint {
-    // ASCII optimization
-    if (cp >= 'A' and cp <= 'Z') {
-        return cp + ('a' - 'A');
-    }
-
-    // Latin-1 uppercase
-    if (cp >= 0x00C0 and cp <= 0x00D6) {
-        return cp + 0x20;
-    }
-    if (cp >= 0x00D8 and cp <= 0x00DE) {
-        return cp + 0x20;
-    }
-
-    // Latin Extended-A (pairs)
-    if (cp >= 0x0100 and cp <= 0x012F and cp % 2 == 0) {
-        return cp + 1;
-    }
-    if (cp >= 0x0132 and cp <= 0x0137 and cp % 2 == 0) {
-        return cp + 1;
-    }
-    if (cp >= 0x0139 and cp <= 0x0148 and cp % 2 == 1) {
-        return cp + 1;
-    }
-    if (cp >= 0x014A and cp <= 0x0177 and cp % 2 == 0) {
-        return cp + 1;
-    }
-
-    // Greek uppercase
-    if (cp >= 0x0391 and cp <= 0x03A1) {
-        return cp + 0x20;
-    }
-    if (cp >= 0x03A3 and cp <= 0x03AB) {
-        return cp + 0x20;
-    }
-
-    // Cyrillic uppercase
-    if (cp >= 0x0410 and cp <= 0x042F) {
-        return cp + 0x20;
-    }
-
-    // Fullwidth Latin
-    if (cp >= 0xFF21 and cp <= 0xFF3A) {
-        return cp + 0x20;
-    }
-
-    return cp;
+    if (cp < 0x80) return if (cp >= 'A' and cp <= 'Z') cp + 32 else cp;
+    return lookupPair(&ucd_case.simple_lower, cp) orelse cp;
 }
 
-/// Converts a code point to uppercase
+/// Simple uppercase mapping (UnicodeData.txt field 12).
 pub fn toUpper(cp: Codepoint) Codepoint {
-    // ASCII optimization
-    if (cp >= 'a' and cp <= 'z') {
-        return cp - ('a' - 'A');
-    }
-
-    // Latin-1 lowercase
-    if (cp >= 0x00E0 and cp <= 0x00F6) {
-        return cp - 0x20;
-    }
-    if (cp >= 0x00F8 and cp <= 0x00FE) {
-        return cp - 0x20;
-    }
-
-    // Latin Extended-A (pairs)
-    if (cp >= 0x0101 and cp <= 0x012F and cp % 2 == 1) {
-        return cp - 1;
-    }
-    if (cp >= 0x0133 and cp <= 0x0137 and cp % 2 == 1) {
-        return cp - 1;
-    }
-    if (cp >= 0x013A and cp <= 0x0148 and cp % 2 == 0) {
-        return cp - 1;
-    }
-    if (cp >= 0x014B and cp <= 0x0177 and cp % 2 == 1) {
-        return cp - 1;
-    }
-
-    // Greek lowercase
-    if (cp >= 0x03B1 and cp <= 0x03C1) {
-        return cp - 0x20;
-    }
-    if (cp >= 0x03C3 and cp <= 0x03CB) {
-        return cp - 0x20;
-    }
-
-    // Cyrillic lowercase
-    if (cp >= 0x0430 and cp <= 0x044F) {
-        return cp - 0x20;
-    }
-
-    // Fullwidth Latin
-    if (cp >= 0xFF41 and cp <= 0xFF5A) {
-        return cp - 0x20;
-    }
-
-    // Special: German sharp s -> SS (returns just S, full case needs special handling)
-    if (cp == 0x00DF) {
-        return 'S';
-    }
-
-    return cp;
+    if (cp < 0x80) return if (cp >= 'a' and cp <= 'z') cp - 32 else cp;
+    return lookupPair(&ucd_case.simple_upper, cp) orelse cp;
 }
 
-/// Converts a code point to titlecase
+/// Simple titlecase mapping (UnicodeData.txt field 14, else field 12).
 pub fn toTitle(cp: Codepoint) Codepoint {
-    // Most titlecase mappings are the same as uppercase
-    // Except for some special characters like ligatures
-
-    // Latin letter DZ/Dz/dz
-    if (cp == 0x01C6 or cp == 0x01C5) return 0x01C5;
-    if (cp == 0x01C4) return 0x01C5;
-
-    // Latin letter LJ/Lj/lj
-    if (cp == 0x01C9 or cp == 0x01C8) return 0x01C8;
-    if (cp == 0x01C7) return 0x01C8;
-
-    // Latin letter NJ/Nj/nj
-    if (cp == 0x01CC or cp == 0x01CB) return 0x01CB;
-    if (cp == 0x01CA) return 0x01CB;
-
-    // Otherwise same as uppercase
-    return toUpper(cp);
+    if (cp < 0x80) return if (cp >= 'a' and cp <= 'z') cp - 32 else cp;
+    return lookupPair(&ucd_case.simple_title, cp) orelse cp;
 }
 
-/// Case folds a code point for case-insensitive comparison.
-///
-/// Note: German sharp s (U+00DF) is simplified to single 's' instead of "ss".
-/// Full case folding of sharp s requires a one-to-many mapping (one codepoint
-/// to two codepoints: 's' + 's'), which cannot be expressed in a single
-/// Codepoint return value. This may cause incorrect results in
-/// case-insensitive comparisons involving sharp s (e.g., "strasse" vs
-/// "stra\u{00DF}e" will NOT compare as equal via codepoint-level folding).
-/// Functions that depend on this (e.g., `equalsIgnoreCase`, `compareIgnoreCase`)
-/// inherit the same limitation.
+/// Simple case folding (CaseFolding.txt status C + S). One code point in,
+/// one out. For comparisons use `caseFoldFull`, which also applies the
+/// one-to-many status F foldings (for example U+00DF -> "ss").
 pub fn caseFold(cp: Codepoint) Codepoint {
-    // Simple case folding is mostly the same as toLower with some exceptions
+    if (cp < 0x80) return if (cp >= 'A' and cp <= 'Z') cp + 32 else cp;
+    return lookupPair(&ucd_case.fold_simple, cp) orelse cp;
+}
 
-    // ASCII optimization
-    if (cp >= 'A' and cp <= 'Z') {
-        return cp + ('a' - 'A');
+/// Full case folding (CaseFolding.txt status C + F): writes 1-3 code points
+/// into `buf` and returns them.
+pub fn caseFoldFull(cp: Codepoint, buf: *[3]Codepoint) []const Codepoint {
+    if (cp >= 0x80) if (lookupMulti(&ucd_case.fold_full, cp)) |m| return copyOut(m, buf);
+    buf[0] = caseFold(cp);
+    return buf[0..1];
+}
+
+/// Full lowercase mapping: unconditional SpecialCasing.txt entries, else
+/// the simple mapping. Context- and language-dependent rules (Final_Sigma,
+/// tr/az/lt) are not applied.
+pub fn toLowerFull(cp: Codepoint, buf: *[3]Codepoint) []const Codepoint {
+    if (cp >= 0x80) if (lookupMulti(&ucd_case.full_lower, cp)) |m| return copyOut(m, buf);
+    buf[0] = toLower(cp);
+    return buf[0..1];
+}
+
+/// Full uppercase mapping (for example U+00DF -> "SS"); see `toLowerFull`.
+pub fn toUpperFull(cp: Codepoint, buf: *[3]Codepoint) []const Codepoint {
+    if (cp >= 0x80) if (lookupMulti(&ucd_case.full_upper, cp)) |m| return copyOut(m, buf);
+    buf[0] = toUpper(cp);
+    return buf[0..1];
+}
+
+/// Full titlecase mapping; see `toLowerFull`.
+pub fn toTitleFull(cp: Codepoint, buf: *[3]Codepoint) []const Codepoint {
+    if (cp >= 0x80) if (lookupMulti(&ucd_case.full_title, cp)) |m| return copyOut(m, buf);
+    buf[0] = toTitle(cp);
+    return buf[0..1];
+}
+
+fn lookupPair(table: []const ucd_case.Pair, cp: Codepoint) ?Codepoint {
+    var lo: usize = 0;
+    var hi: usize = table.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (table[mid].cp == cp) return table[mid].to;
+        if (table[mid].cp < cp) lo = mid + 1 else hi = mid;
     }
+    return null;
+}
 
-    // Special case foldings
-    return switch (cp) {
-        // German sharp s folds to ss (simplified to s for single char)
-        0x00DF => 0x0073,
-        // Kelvin sign folds to k
-        0x212A => 0x006B,
-        // Angstrom sign folds to å
-        0x212B => 0x00E5,
-        else => toLower(cp),
-    };
+fn lookupMulti(table: []const ucd_case.Multi, cp: Codepoint) ?[]const Codepoint {
+    var lo: usize = 0;
+    var hi: usize = table.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const e = table[mid];
+        if (e.cp == cp) return ucd_case.pool[e.off..][0..e.len];
+        if (e.cp < cp) lo = mid + 1 else hi = mid;
+    }
+    return null;
+}
+
+fn copyOut(m: []const Codepoint, buf: *[3]Codepoint) []const Codepoint {
+    @memcpy(buf[0..m.len], m);
+    return buf[0..m.len];
+}
+
+/// NFKC_Casefold mapping of a single code point (DerivedNormalizationProps
+/// NFKC_CF). Returns the mapped code points; the empty slice means the code
+/// point is removed (for example default ignorables). The full
+/// toNFKC_Casefold(X) is NFC(map(NFD(X))). See normalization.
+pub fn nfkcCasefoldMapping(cp: Codepoint, buf: *[1]Codepoint) []const Codepoint {
+    if (cp < 0x80) {
+        buf[0] = if (cp >= 'A' and cp <= 'Z') cp + 32 else cp;
+        return buf[0..1];
+    }
+    if (lookupMulti(&ucd_case.nfkc_cf, cp)) |m| return m;
+    for (ucd_case.nfkc_cf_empty) |r| {
+        if (cp < r.lo) break;
+        if (cp <= r.hi) return buf[0..0];
+    }
+    buf[0] = cp;
+    return buf[0..1];
+}
+
+/// Writes the full case folding of `input` into `out` without allocating.
+/// error.InvalidUtf8 on malformed input, error.NoSpaceLeft if `out` is too
+/// small. Full folding can grow text up to 3x code points.
+pub fn caseFoldInto(input: []const u8, out: []u8) error{ InvalidUtf8, NoSpaceLeft }![]u8 {
+    var it = try types.strict_utf8.Iterator.init(input);
+    var n: usize = 0;
+    var fb: [3]Codepoint = undefined;
+    while (it.next()) |cp| {
+        for (caseFoldFull(cp, &fb)) |f| {
+            var eb: [4]u8 = undefined;
+            const e = codepoint_mod.encodeUtf8(f, &eb);
+            if (n + e.len > out.len) return error.NoSpaceLeft;
+            @memcpy(out[n..][0..e.len], e);
+            n += e.len;
+        }
+    }
+    return out[0..n];
+}
+
+/// Allocating full case folding of `input` (CaseFolding.txt C + F).
+pub fn caseFoldString(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+    const out = try allocator.alloc(u8, input.len * 3);
+    errdefer allocator.free(out);
+    const r = try caseFoldInto(input, out);
+    return allocator.realloc(out, r.len);
 }
 
 /// Checks if two code points are equal when case-folded
@@ -205,10 +180,9 @@ pub fn toLowerString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
     var iter = try types.strict_utf8.Iterator.init(utf8);
     var buf: [4]u8 = undefined;
 
+    var fb: [3]Codepoint = undefined;
     while (iter.next()) |cp| {
-        const lower = toLower(cp);
-        const encoded = codepoint_mod.encodeUtf8(lower, &buf);
-        try result.appendSlice(allocator, encoded);
+        for (toLowerFull(cp, &fb)) |m| try result.appendSlice(allocator, codepoint_mod.encodeUtf8(m, &buf));
     }
 
     return result.toOwnedSlice(allocator);
@@ -231,15 +205,9 @@ pub fn toUpperString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
     var iter = try types.strict_utf8.Iterator.init(utf8);
     var buf: [4]u8 = undefined;
 
+    var fb: [3]Codepoint = undefined;
     while (iter.next()) |cp| {
-        const upper = toUpper(cp);
-        const encoded = codepoint_mod.encodeUtf8(upper, &buf);
-        try result.appendSlice(allocator, encoded);
-
-        // Special handling for sharp s (ß -> SS)
-        if (cp == 0x00DF) {
-            try result.append(allocator, 'S');
-        }
+        for (toUpperFull(cp, &fb)) |m| try result.appendSlice(allocator, codepoint_mod.encodeUtf8(m, &buf));
     }
 
     return result.toOwnedSlice(allocator);
@@ -256,13 +224,12 @@ pub fn toTitleString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
     var at_word_start = true;
 
     while (iter.next()) |cp| {
+        var fb: [3]Codepoint = undefined;
         const converted = if (at_word_start and categories.isLetter(cp))
-            toTitle(cp)
+            toTitleFull(cp, &fb)
         else
-            toLower(cp);
-
-        const encoded = codepoint_mod.encodeUtf8(converted, &buf);
-        try result.appendSlice(allocator, encoded);
+            toLowerFull(cp, &fb);
+        for (converted) |m| try result.appendSlice(allocator, codepoint_mod.encodeUtf8(m, &buf));
 
         // Update word boundary tracking
         at_word_start = categories.isWhitespace(cp) or categories.isPunctuation(cp);
@@ -274,27 +241,40 @@ pub fn toTitleString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
 /// Compares two strings case-insensitively. If either input is not valid
 /// UTF-8 no folding is applied and the raw bytes are compared.
 pub fn compareIgnoreCase(a: []const u8, b: []const u8) std.math.Order {
-    var iter_a = types.strict_utf8.Iterator.init(a) catch return std.mem.order(u8, a, b);
-    var iter_b = types.strict_utf8.Iterator.init(b) catch return std.mem.order(u8, a, b);
-
+    var fa = FoldStream.init(a) catch return std.mem.order(u8, a, b);
+    var fbs = FoldStream.init(b) catch return std.mem.order(u8, a, b);
     while (true) {
-        const cp_a = iter_a.next();
-        const cp_b = iter_b.next();
-
-        if (cp_a == null and cp_b == null) {
-            return .eq;
-        }
-
-        if (cp_a == null) return .lt;
-        if (cp_b == null) return .gt;
-
-        const folded_a = caseFold(cp_a.?);
-        const folded_b = caseFold(cp_b.?);
-
-        if (folded_a < folded_b) return .lt;
-        if (folded_a > folded_b) return .gt;
+        const x = fa.next();
+        const y = fbs.next();
+        if (x == null and y == null) return .eq;
+        if (x == null) return .lt;
+        if (y == null) return .gt;
+        if (x.? < y.?) return .lt;
+        if (x.? > y.?) return .gt;
     }
 }
+
+/// Streams the full case folding (C + F) of valid UTF-8, one code point at a
+/// time, without allocating.
+const FoldStream = struct {
+    it: types.strict_utf8.Iterator,
+    buf: [3]Codepoint = undefined,
+    pending: []const Codepoint = &.{},
+
+    fn init(s: []const u8) error{InvalidUtf8}!FoldStream {
+        return .{ .it = try types.strict_utf8.Iterator.init(s) };
+    }
+
+    fn next(self: *FoldStream) ?Codepoint {
+        if (self.pending.len == 0) {
+            const cp = self.it.next() orelse return null;
+            self.pending = caseFoldFull(cp, &self.buf);
+        }
+        const c = self.pending[0];
+        self.pending = self.pending[1..];
+        return c;
+    }
+};
 
 /// Checks if two strings are equal when case-folded
 /// Fails closed: returns false if either input is not valid UTF-8.

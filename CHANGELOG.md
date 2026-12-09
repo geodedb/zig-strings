@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+Unicode 17.0 and a conformant normalizer (FREYA-1938).
+
+### Changed (behaviour; minor bump)
+
+- **All tables are now Unicode 17.0.0**: general category, scripts, line
+  break, bidi, grapheme break, InCB, identifier, normalization, case and
+  props. `normalization.unicode_version` reports "17.0.0". Text that uses
+  code points assigned in 16.0 or 17.0 now gets their real properties,
+  so results can differ from 0.3.0 for that text.
+- `normalize` and `isNormalized` use a new streaming UAX #15 engine,
+  ported from Freya's NFKC engine and extended to all four forms. The old
+  engine failed NormalizationTest; the new one passes every line in all
+  four forms, plus the Part 1 complement (every unlisted scalar value is
+  unchanged). Results change wherever the old engine was wrong. For
+  example, NFC of "D" + U+0323 + U+0307 is now U+1E0C U+0307.
+- `isNormalized` no longer allocates. It still refuses malformed UTF-8
+  (returns false).
+- The conformance files in `tests/ucd/` (GraphemeBreakTest, CaseFolding,
+  SpecialCasing, and now NormalizationTest) are the unmodified 17.0.0
+  files.
+
+### Added
+
+- `normalizeInto(utf8, form, out)`: allocation-free normalization. It
+  refuses rather than producing a different result: error.InvalidUtf8,
+  error.NoSpaceLeft, or error.SegmentTooLong when more than `nf_window`
+  (128) non-starters follow one starter. `normalize` grows its window
+  instead, so it has no segment limit.
+- `toNfkcCasefold(allocator, utf8)`: toNFKC_Casefold(X) =
+  NFC(NFKC_CF(NFD(X))), the identifier-comparison form.
+- `introducesPathSyntax(original, normalized)` and `PathSyntax`: report
+  when normalization or case folding created a '/', NUL or ".." that the
+  input did not have (e.g. U+FF0F -> '/', U+2025 -> ".."). A test checks
+  that no scalar value maps to NUL under NFKC or toNFKC_Casefold.
+
+### Fixed
+
+- `tools/generate_ucd.py` reused cached UCD files from another Unicode
+  version without noticing. It now reads the version from each file's
+  header and refetches a mismatched cache entry; a download that reports
+  the wrong version fails the generation.
+
 ## [0.3.0] - 2026-12-09
 
 Generated case data and security properties (FREYA-1939). Before this

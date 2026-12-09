@@ -19,13 +19,13 @@ pub const Codepoint = types.Codepoint;
 pub const CombiningClass = ucd_ccc.CombiningClass;
 
 /// Gets the Canonical Combining Class for a code point.
-/// Uses generated Unicode 15.1 tables for complete coverage.
+/// Uses generated Unicode 17.0 tables for complete coverage.
 pub fn getCombiningClass(cp: Codepoint) CombiningClass {
     return ucd_ccc.getCombiningClass(cp);
 }
 
 /// Looks up a primary composite for a (starter, combiner) pair.
-/// Uses generated Unicode 15.1 tables for complete coverage.
+/// Uses generated Unicode 17.0 tables for complete coverage.
 /// Returns null if no composite exists.
 pub fn getComposite(starter: Codepoint, combiner: Codepoint) ?Codepoint {
     return ucd_comp.getComposite(starter, combiner);

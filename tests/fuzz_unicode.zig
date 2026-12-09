@@ -207,15 +207,42 @@ fn checkOne(gpa: std.mem.Allocator, x: []const u8) !void {
         try testing.expect(!valid);
     }
 
-    // Transformations: refuse malformed; valid output for valid input.
+    // Normalization: refuse malformed; for valid input the result is valid,
+    // idempotent, recognised by isNormalized, and identical through the
+    // allocation-free entry point.
     inline for (.{ .nfc, .nfd, .nfkc, .nfkd }) |form| {
         if (s.normalization.normalize(gpa, x, form)) |out| {
             defer gpa.free(out);
             try testing.expect(valid);
             try testing.expect(std.unicode.utf8ValidateSlice(out));
+            const again = try s.normalization.normalize(gpa, out, form);
+            defer gpa.free(again);
+            try testing.expectEqualSlices(u8, out, again);
+            try testing.expect(s.normalization.isNormalized(out, form));
+            var ob: [4096]u8 = undefined;
+            try testing.expectEqualSlices(u8, out, try s.normalization.normalizeInto(x, form, &ob));
         } else |e| {
-            if (valid) try testing.expect(e != error.InvalidUtf8) else try testing.expectEqual(error.InvalidUtf8, e);
+            try testing.expect(!valid);
+            try testing.expectEqual(error.InvalidUtf8, e);
         }
+    }
+    if (valid) {
+        // NFC(NFD(x)) == NFC(x) and NFKC(NFKD(x)) == NFKC(x).
+        const d = try s.normalization.normalize(gpa, x, .nfd);
+        defer gpa.free(d);
+        const c1 = try s.normalization.normalize(gpa, x, .nfc);
+        defer gpa.free(c1);
+        const c2 = try s.normalization.normalize(gpa, d, .nfc);
+        defer gpa.free(c2);
+        try testing.expectEqualSlices(u8, c1, c2);
+        // toNFKC_Casefold is idempotent.
+        const f1 = try s.normalization.toNfkcCasefold(gpa, x);
+        defer gpa.free(f1);
+        const f2 = try s.normalization.toNfkcCasefold(gpa, f1);
+        defer gpa.free(f2);
+        try testing.expectEqualSlices(u8, f1, f2);
+    } else {
+        try testing.expectError(error.InvalidUtf8, s.normalization.toNfkcCasefold(gpa, x));
     }
     inline for (.{ s.case.toLowerString, s.case.toUpperString, s.case.toTitleString }) |f| {
         if (f(gpa, x)) |out| {

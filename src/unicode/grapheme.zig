@@ -12,6 +12,12 @@ const types = @import("types");
 const codepoint_mod = @import("codepoint");
 const categories = @import("categories");
 const ucd_grapheme_break = @import("ucd_grapheme_break");
+const ucd_incb = @import("ucd_incb");
+
+/// Indic_Conjunct_Break property value (UAX #29 GB9c).
+pub const InCB = ucd_incb.InCB;
+/// Returns the Indic_Conjunct_Break value of a code point.
+pub const getInCB = ucd_incb.getInCB;
 
 pub const Codepoint = types.Codepoint;
 
@@ -55,7 +61,9 @@ pub fn getGraphemeBreak(cp: Codepoint) GraphemeBreak {
     return @enumFromInt(@intFromEnum(tbl_val));
 }
 
-/// Check if a code point is an Indic virama (halant)
+/// Check if a code point is an Indic virama (halant).
+/// Approximation kept for API compatibility; segmentation uses `getInCB`
+/// (Indic_Conjunct_Break) for GB9c.
 pub fn isIndicVirama(cp: Codepoint) bool {
     return switch (cp) {
         0x094D, // Devanagari virama
@@ -83,7 +91,8 @@ pub fn isIndicVirama(cp: Codepoint) bool {
     };
 }
 
-/// Check if a code point is an Indic consonant
+/// Check if a code point is an Indic consonant.
+/// Approximation kept for API compatibility; segmentation uses `getInCB`.
 pub fn isIndicConsonant(cp: Codepoint) bool {
     // Devanagari consonants
     if (cp >= 0x0915 and cp <= 0x0939) return true;
@@ -125,6 +134,7 @@ pub fn shouldBreak(prev: ?Codepoint, curr: Codepoint, state: *GraphemeState) boo
     // across cluster boundaries (GB12/GB13).
     if (prev == null) {
         state.ri_odd = false;
+        state.incb = .none;
         updateStateWithCodepoint(state, curr_prop, curr);
         return true;
     }
@@ -167,9 +177,10 @@ pub fn shouldBreak(prev: ?Codepoint, curr: Codepoint, state: *GraphemeState) boo
         return false;
     }
 
-    // Indic conjunct break rule: Do not break after virama + consonant
-    // This handles conjunct consonants like क्ष (ka + virama + ssa)
-    if (state.after_virama and isIndicConsonant(curr)) {
+    // GB9c: Do not break within Indic conjuncts:
+    //   InCB=Consonant [InCB=Extend InCB=Linker]* InCB=Linker
+    //   [InCB=Extend InCB=Linker]* x InCB=Consonant
+    if (state.incb == .linked and getInCB(curr) == .Consonant) {
         updateStateWithCodepoint(state, curr_prop, curr);
         return false;
     }
@@ -216,8 +227,14 @@ pub const GraphemeState = struct {
     ri_odd: bool = false, // Regional Indicator odd count
     in_emoji_sequence: bool = false,
     last_codepoint: ?Codepoint = null, // Track last codepoint for Indic conjuncts
-    after_virama: bool = false, // Track if we just saw a virama
+    after_virama: bool = false, // Track if we just saw a virama (legacy)
+    /// GB9c progress: a consonant was seen (`consonant`), then a linker
+    /// (`linked`), with only InCB Extend/Linker since.
+    incb: IncbState = .none,
 };
+
+/// GB9c state for `GraphemeState.incb`.
+pub const IncbState = enum(u2) { none, consonant, linked };
 
 fn updateState(state: *GraphemeState, prop: GraphemeBreak) void {
     state.last_property = prop;
@@ -242,6 +259,15 @@ fn updateStateWithCodepoint(state: *GraphemeState, prop: GraphemeBreak, cp: Code
     // below this threshold.
     state.after_virama = cp >= 0x094D and isIndicVirama(cp);
     state.last_codepoint = cp;
+
+    // GB9c sequence tracking. Every InCB code point is >= U+0300.
+    const v: InCB = if (cp < 0x300) .None else getInCB(cp);
+    state.incb = switch (v) {
+        .Consonant => .consonant,
+        .Linker => if (state.incb != .none) .linked else .none,
+        .Extend => state.incb,
+        .None => .none,
+    };
 
     updateState(state, prop);
 }

@@ -781,6 +781,13 @@ pub fn build(b: *std.Build) void {
     const width_conformance_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/width_conformance.zig", &strings_import));
     test_integration_step.dependOn(&width_conformance_run.step);
     test_step.dependOn(&width_conformance_run.step);
+
+    // UAX #9 + UTS #46 conformance (FREYA-1942).
+    for ([_][]const u8{ "tests/bidi_conformance.zig", "tests/idna_conformance.zig" }) |path| {
+        const run = b.addRunArtifact(addLibTest(b, target, optimize, path, &strings_import));
+        test_integration_step.dependOn(&run.step);
+        test_step.dependOn(&run.step);
+    }
     const fuzz_unicode_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/fuzz_unicode.zig", &strings_import));
     test_integration_step.dependOn(&fuzz_unicode_run.step);
     test_step.dependOn(&fuzz_unicode_run.step);

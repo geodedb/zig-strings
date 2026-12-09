@@ -106,6 +106,10 @@ pub const scripts = @import("scripts");
 /// status/type, mixed-script and restriction levels.
 pub const security = @import("security");
 
+/// Display width for terminals: UAX #11 East_Asian_Width, wcwidth-style
+/// code point widths, grapheme-cluster string widths (FREYA-1941).
+pub const width = @import("width");
+
 /// Line breaking (UAX #14)
 pub const line_break = @import("line_break");
 

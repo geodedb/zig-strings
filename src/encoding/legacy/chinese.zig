@@ -13,6 +13,7 @@
 
 const std = @import("std");
 const legacy_errors = @import("legacy_encoding_errors");
+const gb18030 = @import("gb18030_ranges.zig");
 
 /// Chinese encoding variants
 pub const ChineseEncoding = enum {
@@ -20,21 +21,46 @@ pub const ChineseEncoding = enum {
     GBK,
     GB18030,
 
-    /// Decode bytes to UTF-8
+    /// Decode to UTF-8. Refuses invalid or unmapped sequences
+    /// (error.InvalidSequence); see `decodeWithReplacement`.
     pub fn decode(self: ChineseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .strict);
+    }
+
+    /// Decode to UTF-8, writing U+FFFD for invalid or unmapped sequences
+    /// (explicit opt-in to lossy decoding).
+    pub fn decodeWithReplacement(self: ChineseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .replace_decode);
+    }
+
+    /// Encode UTF-8. Refuses malformed UTF-8 (error.InvalidUtf8) and
+    /// characters it cannot map (error.UnmappableCharacter); see
+    /// `encodeWithReplacement`.
+    pub fn encode(self: ChineseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.encodeMode(allocator, input, .strict);
+    }
+
+    /// Encode UTF-8, writing the ASCII byte `replacement` for each
+    /// character that cannot be mapped (explicit opt-in to lossy encoding).
+    pub fn encodeWithReplacement(self: ChineseEncoding, allocator: std.mem.Allocator, input: []const u8, replacement: u8) ![]u8 {
+        return self.encodeMode(allocator, input, try legacy_errors.Mode.replaceEncode(replacement));
+    }
+
+    pub fn decodeMode(self: ChineseEncoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         return switch (self) {
-            .GB2312 => decodeGB2312(allocator, input),
-            .GBK => decodeGBK(allocator, input),
-            .GB18030 => decodeGB18030(allocator, input),
+            .GB2312 => decodeGB2312(allocator, input, m),
+            .GBK => decodeGBK(allocator, input, m),
+            .GB18030 => decodeGB18030(allocator, input, m),
         };
     }
 
-    /// Encode UTF-8 to this encoding
-    pub fn encode(self: ChineseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+    pub fn encodeMode(self: ChineseEncoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
+        // Strict: malformed UTF-8 is refused before anything is encoded.
+        if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         return switch (self) {
-            .GB2312 => encodeGB2312(allocator, input),
-            .GBK => encodeGBK(allocator, input),
-            .GB18030 => encodeGB18030(allocator, input),
+            .GB2312 => encodeGB2312(allocator, input, m),
+            .GBK => encodeGBK(allocator, input, m),
+            .GB18030 => encodeGB18030(allocator, input, m),
         };
     }
 
@@ -60,7 +86,7 @@ pub const EncodingError = legacy_errors.LegacyEncodingError;
 /// Rows 01-09: Special symbols
 /// Rows 16-55: Level 1 Chinese characters (3755 chars, sorted by pinyin)
 /// Rows 56-87: Level 2 Chinese characters (3008 chars, sorted by radical)
-fn decodeGB2312(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeGB2312(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -78,18 +104,18 @@ fn decodeGB2312(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 // Valid GB2312 double-byte sequence
                 const codepoint = lookupGB2312(b1, b2);
                 if (codepoint != 0xFFFD) {
-                    try appendCodepoint(&result, allocator, codepoint);
+                    try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 } else {
                     // Replacement character for unmapped
-                    try appendCodepoint(&result, allocator, 0xFFFD);
+                    try legacy_errors.undecodable(&result, allocator, m);
                 }
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -97,22 +123,16 @@ fn decodeGB2312(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeGB2312(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeGB2312(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
         if (codepoint < 0x80) {
             // ASCII
@@ -125,7 +145,7 @@ fn encodeGB2312(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 try result.append(allocator, bytes[1]);
             } else {
                 // Cannot encode - use question mark
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 
@@ -143,7 +163,7 @@ fn encodeGB2312(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
 /// - First byte: 0x81-0xFE
 /// - Second byte: 0x40-0x7E or 0x80-0xFE
 /// Total: 21,886 characters including all GB2312 characters
-fn decodeGBK(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeGBK(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -160,14 +180,14 @@ fn decodeGBK(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             if ((b2 >= 0x40 and b2 <= 0x7E) or (b2 >= 0x80 and b2 <= 0xFE)) {
                 // Valid GBK double-byte sequence
                 const codepoint = lookupGBK(b1, b2);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -175,22 +195,16 @@ fn decodeGBK(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeGBK(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeGBK(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
         if (codepoint < 0x80) {
             try result.append(allocator, @intCast(codepoint));
@@ -200,7 +214,7 @@ fn encodeGBK(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 try result.append(allocator, bytes[0]);
                 try result.append(allocator, bytes[1]);
             } else {
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 
@@ -220,7 +234,7 @@ fn encodeGBK(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
 /// - 4-byte: First 0x81-0xFE, Second 0x30-0x39, Third 0x81-0xFE, Fourth 0x30-0x39
 ///
 /// 4-byte sequences can encode any Unicode code point not covered by 1/2-byte forms
-fn decodeGB18030(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeGB18030(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -243,7 +257,7 @@ fn decodeGB18030(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 if (b3 >= 0x81 and b3 <= 0xFE and b4 >= 0x30 and b4 <= 0x39) {
                     // Valid 4-byte GB18030 sequence
                     const codepoint = decode4ByteGB18030(b1, b2, b3, b4);
-                    try appendCodepoint(&result, allocator, codepoint);
+                    try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                     i += 4;
                     continue;
                 }
@@ -252,14 +266,14 @@ fn decodeGB18030(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             if ((b2 >= 0x40 and b2 <= 0x7E) or (b2 >= 0x80 and b2 <= 0xFE)) {
                 // 2-byte GBK-compatible sequence
                 const codepoint = lookupGBK(b1, b2);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -267,22 +281,16 @@ fn decodeGB18030(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeGB18030(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeGB18030(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
         if (codepoint < 0x80) {
             // ASCII - 1 byte
@@ -293,13 +301,12 @@ fn encodeGB18030(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             if (gbk) |bytes| {
                 try result.append(allocator, bytes[0]);
                 try result.append(allocator, bytes[1]);
+            } else if (gb18030FourBytePointer(codepoint)) |pointer| {
+                try result.appendSlice(allocator, &pointerBytes(pointer));
             } else {
-                // Use 4-byte form
-                const bytes = encode4ByteGB18030(codepoint);
-                try result.append(allocator, bytes[0]);
-                try result.append(allocator, bytes[1]);
-                try result.append(allocator, bytes[2]);
-                try result.append(allocator, bytes[3]);
+                // Two-byte character missing from the partial GBK table,
+                // or a code point GB18030 does not encode.
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 
@@ -309,97 +316,61 @@ fn encodeGB18030(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-/// Decode 4-byte GB18030 to Unicode
+/// Decode a 4-byte GB18030 sequence (WHATWG "index gb18030 ranges code
+/// point"). Returns 0xFFFD (undecodable) for pointers with no code point.
 fn decode4ByteGB18030(b1: u8, b2: u8, b3: u8, b4: u8) u21 {
-    // Linear index calculation
-    const linear: u32 = (@as(u32, b1 - 0x81) * 12600) +
+    const pointer: u32 = (@as(u32, b1 - 0x81) * 12600) +
         (@as(u32, b2 - 0x30) * 1260) +
         (@as(u32, b3 - 0x81) * 10) +
         (@as(u32, b4 - 0x30));
-
-    // GB18030 uses offset ranges to map to Unicode
-    // This is a simplified implementation for BMP and beyond
-    return gb18030LinearToUnicode(linear);
+    if ((pointer > 39419 and pointer < 189000) or pointer > 1237575) return 0xFFFD;
+    if (pointer == 7457) return 0xE7C7;
+    if (pointer >= 189000) return @intCast(0x10000 + (pointer - 189000));
+    // Last range whose pointer is <= pointer.
+    const r = &gb18030.ranges;
+    var lo: usize = 0;
+    var hi: usize = r.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (r[mid].pointer <= pointer) lo = mid + 1 else hi = mid;
+    }
+    const e = r[lo - 1];
+    return @intCast(e.cp + (pointer - e.pointer));
 }
 
-/// Encode Unicode to 4-byte GB18030
-fn encode4ByteGB18030(codepoint: u21) [4]u8 {
-    // Guard against codepoints beyond the valid Unicode range (U+10FFFF).
-    // unicodeToGB18030Linear can return values that overflow u8 byte
-    // calculations for invalid codepoints above 0x10FFFF.
-    const safe_cp: u21 = if (codepoint > 0x10FFFF) 0xFFFD else codepoint;
-    const linear = unicodeToGB18030Linear(safe_cp);
+/// The four-byte pointer for a code point, or null when the standard does
+/// not give it a four-byte form (ASCII, two-byte characters, U+E5E5 and the
+/// PUA code points GB18030-2022 left unmapped). Exact: derived from the
+/// WHATWG ranges index, never approximated.
+fn gb18030FourBytePointer(cp: u21) ?u32 {
+    if (cp < 0x80 or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF)) return null;
+    if (cp >= 0x10000) return 189000 + @as(u32, cp - 0x10000);
+    if (cp == 0xE7C7) return 7457;
+    for (gb18030.two_byte_in_span) |c| if (c == cp) return null;
+    const r = &gb18030.ranges;
+    var lo: usize = 0;
+    var hi: usize = r.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (r[mid].cp <= cp) lo = mid + 1 else hi = mid;
+    }
+    if (lo == 0) return null;
+    const e = r[lo - 1];
+    // Span end: the next range's pointer (39420 ends the BMP part).
+    const next: u32 = if (r[lo].cp < 0x10000) r[lo].pointer else 39420;
+    const p = e.pointer + @as(u32, cp - e.cp);
+    return if (p < next) p else null;
+}
 
-    // After clamping to valid Unicode, the maximum linear value is bounded:
-    // max linear = 39420 + (0x10FFFF - 0x10000) = 1087995
-    // b1 max = 1087995 / 12600 + 0x81 = 86 + 129 = 215, fits in u8
-    const b1: u8 = @intCast((linear / 12600) + 0x81);
-    const rem1 = linear % 12600;
-    const b2: u8 = @intCast((rem1 / 1260) + 0x30);
+fn pointerBytes(pointer: u32) [4]u8 {
+    const rem1 = pointer % 12600;
     const rem2 = rem1 % 1260;
-    const b3: u8 = @intCast((rem2 / 10) + 0x81);
-    const b4: u8 = @intCast((rem2 % 10) + 0x30);
-
-    return .{ b1, b2, b3, b4 };
-}
-
-// GB18030 offset ranges for 4-byte encoding
-// These map linear values to Unicode code points
-const GB18030Range = struct {
-    linear_start: u32,
-    linear_end: u32,
-    unicode_start: u21,
-};
-
-const gb18030_ranges = [_]GB18030Range{
-    .{ .linear_start = 0, .linear_end = 7533, .unicode_start = 0x0080 },
-    .{ .linear_start = 7534, .linear_end = 7603, .unicode_start = 0x00D8 },
-    .{ .linear_start = 7604, .linear_end = 7674, .unicode_start = 0x0100 },
-    .{ .linear_start = 7675, .linear_end = 23948, .unicode_start = 0x0452 },
-    .{ .linear_start = 23949, .linear_end = 39419, .unicode_start = 0x2643 },
-    .{ .linear_start = 39420, .linear_end = 189000, .unicode_start = 0x10000 },
-};
-
-fn gb18030LinearToUnicode(linear: u32) u21 {
-    // Simplified linear to Unicode mapping
-    // In practice, this uses complex offset tables
-    if (linear < 39420) {
-        // BMP mapping with gaps
-        return unicodeBMPFromLinear(linear);
-    } else {
-        // Supplementary planes (linear mapping)
-        const offset = linear - 39420;
-        const result = 0x10000 + offset;
-        // Guard: return replacement character if the linear index maps
-        // beyond the valid Unicode range (U+10FFFF)
-        return std.math.cast(u21, result) orelse 0xFFFD;
-    }
-}
-
-fn unicodeToGB18030Linear(codepoint: u21) u32 {
-    if (codepoint >= 0x10000) {
-        // Supplementary planes
-        return 39420 + (codepoint - 0x10000);
-    } else {
-        // BMP (simplified)
-        return unicodeBMPToLinear(codepoint);
-    }
-}
-
-fn unicodeBMPFromLinear(linear: u32) u21 {
-    // Simplified BMP conversion - in practice uses detailed tables
-    // This handles common ranges
-    if (linear < 7534) {
-        return @intCast(0x0080 + linear);
-    }
-    return 0xFFFD;
-}
-
-fn unicodeBMPToLinear(codepoint: u21) u32 {
-    if (codepoint >= 0x0080 and codepoint < 0x0452) {
-        return codepoint - 0x0080;
-    }
-    return 0;
+    return .{
+        @intCast(pointer / 12600 + 0x81),
+        @intCast(rem1 / 1260 + 0x30),
+        @intCast(rem2 / 10 + 0x81),
+        @intCast(rem2 % 10 + 0x30),
+    };
 }
 
 // ============================================================================
@@ -669,4 +640,27 @@ test "encoding names" {
     try std.testing.expectEqualStrings("GB2312", ChineseEncoding.GB2312.name());
     try std.testing.expectEqualStrings("GBK", ChineseEncoding.GBK.name());
     try std.testing.expectEqualStrings("GB18030", ChineseEncoding.GB18030.name());
+}
+
+test "GB18030 four-byte form is exact and injective over every scalar value" {
+    var bmp_count: usize = 0;
+    var last: ?u32 = null;
+    var cp: u21 = 0;
+    while (cp <= 0x10FFFF) : (cp += 1) {
+        const p = gb18030FourBytePointer(cp) orelse continue;
+        const b = pointerBytes(p);
+        try std.testing.expectEqual(cp, decode4ByteGB18030(b[0], b[1], b[2], b[3]));
+        if (cp < 0x10000 and cp != 0xE7C7) {
+            // Pointers rise with code points inside the BMP ranges.
+            if (last) |l| try std.testing.expect(p > l);
+            last = p;
+            bmp_count += 1;
+        }
+    }
+    // 39420 BMP pointers minus the 19 two-byte code points inside a span.
+    try std.testing.expectEqual(@as(usize, 39420 - 19), bmp_count);
+    try std.testing.expectEqual(@as(?u32, null), gb18030FourBytePointer(0xE5E5));
+    try std.testing.expectEqual(@as(?u32, null), gb18030FourBytePointer(0x1E3F));
+    try std.testing.expectEqual(@as(u21, 0xFFFD), decode4ByteGB18030(0x84, 0x31, 0xA5, 0x30)); // pointer 39420
+    try std.testing.expectEqual(@as(u21, 0xFFFD), decode4ByteGB18030(0xE3, 0x32, 0x9A, 0x36)); // pointer 1237576
 }

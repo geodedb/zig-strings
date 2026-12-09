@@ -47,8 +47,33 @@ pub const CodePage = enum {
     CP437, // DOS US
     CP850, // DOS Latin-1
 
-    /// Decode code page bytes to UTF-8
+    /// Decode to UTF-8. Refuses bytes the code page leaves undefined
+    /// (error.InvalidSequence); see `decodeWithReplacement`.
     pub fn decode(self: CodePage, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .strict);
+    }
+
+    /// Decode to UTF-8, writing U+FFFD for undefined bytes (explicit
+    /// opt-in to lossy decoding).
+    pub fn decodeWithReplacement(self: CodePage, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .replace_decode);
+    }
+
+    /// Encode UTF-8. Refuses malformed UTF-8 (error.InvalidUtf8) and
+    /// characters it cannot map (error.UnmappableCharacter); see
+    /// `encodeWithReplacement`.
+    pub fn encode(self: CodePage, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.encodeMode(allocator, input, .strict);
+    }
+
+    /// Encode UTF-8, writing the ASCII byte `replacement` for each
+    /// character that cannot be mapped (explicit opt-in to lossy encoding).
+    pub fn encodeWithReplacement(self: CodePage, allocator: std.mem.Allocator, input: []const u8, replacement: u8) ![]u8 {
+        return self.encodeMode(allocator, input, try legacy_errors.Mode.replaceEncode(replacement));
+    }
+
+    /// Decode code page bytes to UTF-8 with an explicit error mode.
+    pub fn decodeMode(self: CodePage, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         const table = self.getDecodeTable();
         const low_table = self.getLowByteTable();
         var result: std.ArrayListUnmanaged(u8) = .empty;
@@ -65,24 +90,15 @@ pub const CodePage = enum {
                 cp = table[byte - 128];
             }
 
-            if (cp == 0xFFFD or cp == 0) {
-                // Undefined - use replacement character
-                try result.appendSlice(allocator, "\xEF\xBF\xBD");
-            } else {
-                var buf: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(cp, &buf) catch {
-                    try result.appendSlice(allocator, "\xEF\xBF\xBD");
-                    continue;
-                };
-                try result.appendSlice(allocator, buf[0..len]);
-            }
+            // 0xFFFD in a table marks an undefined byte; NUL stays NUL.
+            try legacy_errors.appendDecoded(&result, allocator, cp, m);
         }
 
         return result.toOwnedSlice(allocator);
     }
 
-    /// Encode UTF-8 to code page bytes
-    pub fn encode(self: CodePage, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+    /// Encode UTF-8 to code page bytes with an explicit error mode.
+    pub fn encodeMode(self: CodePage, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         var result: std.ArrayListUnmanaged(u8) = .empty;
         errdefer result.deinit(allocator);
 
@@ -95,8 +111,7 @@ pub const CodePage = enum {
             } else if (self.encodeCodepoint(cp)) |byte| {
                 try result.append(allocator, byte);
             } else {
-                // Unmappable - use ?
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 

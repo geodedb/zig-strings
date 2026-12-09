@@ -23,19 +23,44 @@ pub const Big5Encoding = enum {
     Big5,
     Big5HKSCS, // Hong Kong Supplementary Character Set
 
-    /// Decode bytes to UTF-8
+    /// Decode to UTF-8. Refuses invalid or unmapped sequences
+    /// (error.InvalidSequence); see `decodeWithReplacement`.
     pub fn decode(self: Big5Encoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .strict);
+    }
+
+    /// Decode to UTF-8, writing U+FFFD for invalid or unmapped sequences
+    /// (explicit opt-in to lossy decoding).
+    pub fn decodeWithReplacement(self: Big5Encoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .replace_decode);
+    }
+
+    /// Encode UTF-8. Refuses malformed UTF-8 (error.InvalidUtf8) and
+    /// characters it cannot map (error.UnmappableCharacter); see
+    /// `encodeWithReplacement`.
+    pub fn encode(self: Big5Encoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.encodeMode(allocator, input, .strict);
+    }
+
+    /// Encode UTF-8, writing the ASCII byte `replacement` for each
+    /// character that cannot be mapped (explicit opt-in to lossy encoding).
+    pub fn encodeWithReplacement(self: Big5Encoding, allocator: std.mem.Allocator, input: []const u8, replacement: u8) ![]u8 {
+        return self.encodeMode(allocator, input, try legacy_errors.Mode.replaceEncode(replacement));
+    }
+
+    pub fn decodeMode(self: Big5Encoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         return switch (self) {
-            .Big5 => decodeBig5(allocator, input),
-            .Big5HKSCS => decodeBig5HKSCS(allocator, input),
+            .Big5 => decodeBig5(allocator, input, m),
+            .Big5HKSCS => decodeBig5HKSCS(allocator, input, m),
         };
     }
 
-    /// Encode UTF-8 to this encoding
-    pub fn encode(self: Big5Encoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+    pub fn encodeMode(self: Big5Encoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
+        // Strict: malformed UTF-8 is refused before anything is encoded.
+        if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         return switch (self) {
-            .Big5 => encodeBig5(allocator, input),
-            .Big5HKSCS => encodeBig5HKSCS(allocator, input),
+            .Big5 => encodeBig5(allocator, input, m),
+            .Big5HKSCS => encodeBig5HKSCS(allocator, input, m),
         };
     }
 
@@ -67,7 +92,7 @@ pub const EncodingError = legacy_errors.LegacyEncodingError;
 /// 0xC6A1-0xC8FE: Reserved
 /// 0xC940-0xF9D5: Level 2 characters
 /// 0xF9D6-0xFEFE: Reserved/user-defined
-fn decodeBig5(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeBig5(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -84,14 +109,14 @@ fn decodeBig5(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             if ((b2 >= 0x40 and b2 <= 0x7E) or (b2 >= 0xA1 and b2 <= 0xFE)) {
                 // Valid Big5 double-byte sequence
                 const codepoint = lookupBig5(b1, b2);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -99,22 +124,16 @@ fn decodeBig5(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeBig5(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeBig5(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
         if (codepoint < 0x80) {
             // ASCII
@@ -127,7 +146,7 @@ fn encodeBig5(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 try result.append(allocator, bytes[1]);
             } else {
                 // Cannot encode - use question mark
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 
@@ -143,7 +162,7 @@ fn encodeBig5(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
 
 /// Big5-HKSCS (Hong Kong Supplementary Character Set)
 /// Extends Big5 with additional characters for Cantonese
-fn decodeBig5HKSCS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeBig5HKSCS(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -164,14 +183,14 @@ fn decodeBig5HKSCS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                     // Fall back to standard Big5
                     codepoint = lookupBig5(b1, b2);
                 }
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -179,22 +198,16 @@ fn decodeBig5HKSCS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeBig5HKSCS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeBig5HKSCS(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
         if (codepoint < 0x80) {
             try result.append(allocator, @intCast(codepoint));
@@ -209,7 +222,7 @@ fn encodeBig5HKSCS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 try result.append(allocator, b[0]);
                 try result.append(allocator, b[1]);
             } else {
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 

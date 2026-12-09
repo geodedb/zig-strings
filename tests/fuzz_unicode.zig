@@ -297,6 +297,9 @@ fn checkOne(gpa: std.mem.Allocator, x: []const u8) !void {
         try testing.expectEqual(error.InvalidUtf8, e);
     }
 
+    try checkWidth(x, valid);
+    try checkLegacy(gpa, x, valid);
+
     // Predicates fail closed on malformed input.
     if (!valid) {
         try testing.expect(!s.normalization.isNormalized(x, .nfc));
@@ -339,4 +342,59 @@ test "fuzz: 20k mutations of a multilingual corpus through every text API" {
 
 test "fuzz: the valid corpus itself is accepted losslessly" {
     for (corpus) |x| try checkOne(testing.allocator, x);
+}
+
+fn hasControl(x: []const u8) bool {
+    var it = std.unicode.Utf8View.initUnchecked(x).iterator();
+    while (it.nextCodepoint()) |cp| {
+        if (cp < 0x20 or (cp >= 0x7F and cp < 0xA0) or cp == 0x2028 or cp == 0x2029) return true;
+    }
+    return false;
+}
+
+/// UAX #11 width (FREYA-1941): refuses malformed UTF-8 and controls; a
+/// cluster is 0..2 cells; ambiguous-wide never narrows anything.
+fn checkWidth(x: []const u8, valid: bool) !void {
+    const narrow = s.width.stringWidth(x, .{}) catch |e| {
+        if (!valid) return testing.expectEqual(error.InvalidUtf8, e);
+        try testing.expectEqual(error.ControlCharacter, e);
+        return testing.expect(hasControl(x));
+    };
+    try testing.expect(valid);
+    try testing.expect(!hasControl(x));
+    const wide = try s.width.stringWidth(x, .{ .ambiguous_wide = true });
+    try testing.expect(wide >= narrow);
+    try testing.expect(wide <= 2 * (s.countGraphemes(x) orelse unreachable));
+}
+
+/// Legacy codecs: strict encode refuses malformed UTF-8 and unmappable
+/// characters and otherwise round-trips exactly; strict decode yields valid
+/// UTF-8 or InvalidSequence; replacement decode always yields valid UTF-8.
+fn checkLegacyCodec(gpa: std.mem.Allocator, enc: anytype, x: []const u8, valid: bool) !void {
+    if (enc.encode(gpa, x)) |bytes| {
+        defer gpa.free(bytes);
+        try testing.expect(valid);
+        const back = try enc.decode(gpa, bytes);
+        defer gpa.free(back);
+        try testing.expectEqualStrings(x, back);
+    } else |e| {
+        if (!valid) try testing.expectEqual(error.InvalidUtf8, e) else try testing.expectEqual(error.UnmappableCharacter, e);
+    }
+    if (enc.decode(gpa, x)) |out| {
+        defer gpa.free(out);
+        try testing.expect(std.unicode.utf8ValidateSlice(out));
+    } else |e| try testing.expectEqual(error.InvalidSequence, e);
+    const lossy = try enc.decodeWithReplacement(gpa, x);
+    defer gpa.free(lossy);
+    try testing.expect(std.unicode.utf8ValidateSlice(lossy));
+}
+
+fn checkLegacy(gpa: std.mem.Allocator, x: []const u8, valid: bool) !void {
+    const L = s.windows_codepage.CodePage;
+    for ([_]L{ .CP1252, .CP1251, .CP1253 }) |c| try checkLegacyCodec(gpa, c, x, valid);
+    for ([_]s.iso8859.ISO8859{ .Latin1, .Latin2, .Greek, .Thai }) |c| try checkLegacyCodec(gpa, c, x, valid);
+    for ([_]s.chinese_encoding.ChineseEncoding{ .GB2312, .GBK, .GB18030 }) |c| try checkLegacyCodec(gpa, c, x, valid);
+    for ([_]s.japanese_encoding.JapaneseEncoding{ .ShiftJIS, .EUCJP }) |c| try checkLegacyCodec(gpa, c, x, valid);
+    for ([_]s.korean_encoding.KoreanEncoding{ .EUCKR, .CP949 }) |c| try checkLegacyCodec(gpa, c, x, valid);
+    for ([_]s.big5.Big5Encoding{ .Big5, .Big5HKSCS }) |c| try checkLegacyCodec(gpa, c, x, valid);
 }

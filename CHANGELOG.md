@@ -7,6 +7,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+Display width (UAX #11, FREYA-1941) and strict legacy encodings. Data is
+Unicode 17.0.0.
+
+### Added
+
+- New `width` module for terminals:
+  - `eastAsianWidth` (East_Asian_Width from EastAsianWidth.txt).
+  - `codepointWidth(cp, opts)`, wcwidth-style:
+    - null for C0/C1 controls and U+2028/U+2029; 0 for NUL;
+    - 0 for Mn, Me, Cf, Default_Ignorable and Hangul medial/final jamo;
+    - 2 for Wide and Fullwidth;
+    - Ambiguous is 1, or 2 with `Options.ambiguous_wide`;
+    - everything else is 1.
+  - `graphemeWidth` and `stringWidth` count cells per extended grapheme
+    cluster, as terminals that render one cluster per glyph do (Ghostty mode
+    2027):
+    - an emoji variation base with VS16 is 2, and with VS15 is 1 (every
+      sequence in emoji-variation-sequences.txt is tested);
+    - a regional indicator pair is 2;
+    - ZWJ sequences take their base's width.
+    They refuse malformed UTF-8 (`error.InvalidUtf8`) and control characters
+    (`error.ControlCharacter`), so escape sequences cannot slip through a
+    layout check.
+- Legacy encodings (Windows code pages, ISO-8859, GB2312/GBK/GB18030,
+  Shift_JIS/EUC-JP, EUC-KR/CP949, Big5/Big5-HKSCS):
+  - explicit opt-in lossy variants `encodeWithReplacement(alloc, text, byte)`
+    (ASCII byte only, else `error.InvalidReplacement`) and
+    `decodeWithReplacement`;
+  - `encodeMode` / `decodeMode` take a `legacy_encoding_errors.Mode`.
+- Conformance data: EastAsianWidth.txt and
+  emoji/emoji-variation-sequences.txt (17.0.0), with
+  `tests/width_conformance.zig`.
+- Fuzz properties for width and for every legacy codec:
+  - strict refusal of malformed input;
+  - encode then decode is exact or refused;
+  - replacement decoding always gives valid UTF-8.
+- The legacy codecs' own unit tests now run in `test-encoding`. They were
+  never run before.
+
+### Changed (breaking)
+
+- Legacy encoders no longer write '?' silently for characters the target
+  cannot represent. `encode` now returns `error.UnmappableCharacter`; use
+  `encodeWithReplacement` to keep a lossy result on purpose.
+- Legacy decoders no longer write U+FFFD silently for invalid or unmapped
+  sequences. `decode` now returns `error.InvalidSequence`; use
+  `decodeWithReplacement` for lossy decoding.
+- The CJK encoders now refuse malformed UTF-8 (`error.InvalidUtf8`) before
+  encoding anything. Previously they skipped bad bytes, or stopped silently
+  at a truncated sequence.
+- `LegacyEncodingError` gains `InvalidUtf8` and `InvalidReplacement`.
+
+### Fixed
+
+- GB18030 four-byte sequences were computed by a "simplified" linear
+  formula:
+  - every BMP character at or above U+0452 that was missing from the
+    two-byte table was encoded as the bytes of U+0080;
+  - U+00A5 got the wrong pointer.
+  Both directions now use the WHATWG Encoding Standard ranges index
+  (`tools/generate_gb18030.py`, `src/encoding/legacy/gb18030_ranges.zig`),
+  and an exhaustive test checks every scalar value. U+E5E5 and the
+  PUA code points GB18030-2022 left unmapped are refused. U+E7C7 maps to
+  81 35 F4 37, as the WHATWG standard specifies (GB18030-2005 used A8 BC).
+- CP949 extension Hangul guessed "U+AC00 + index" in both directions, which
+  is not the CP949 mapping. For example, 한 was encoded as BC A3. Syllables
+  missing from the table are now refused.
+- Windows code pages decoded byte 0x00 to U+FFFD. NUL now decodes to NUL.
+
+### Known limitations
+
+- The CJK codecs' two-byte tables (GB2312/GBK, JIS X 0208/0212, KS X 1001,
+  Big5) are still partial. Characters outside them are now refused, never
+  corrupted. Complete tables from the WHATWG indexes are a follow-up.
+
 ## [0.5.0] - 2026-12-09
 
 Unicode Security Mechanisms, UTS #39 (FREYA-1940). Data is Unicode 17.0.0.

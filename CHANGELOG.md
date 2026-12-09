@@ -27,6 +27,9 @@ Unicode Security Mechanisms, UTS #39 (FREYA-1940). Data is Unicode 17.0.0.
     against the General Security Profile.
   - `hasMixedNumbers` and `digitZero` (section 5.3).
   - `scriptCode` and `scriptFromCode` (ISO 15924).
+- `normalization.normalizeIntoWindow` (a caller-chosen segment window, for
+  callers that must keep an exact bound) and
+  `normalization.unicode_version`.
 - Every text entry point refuses malformed UTF-8 with error.InvalidUtf8.
 - Conformance: the unmodified 17.0.0 confusables.txt, IdentifierStatus.txt,
   IdentifierType.txt and ScriptExtensions.txt are embedded in tests:

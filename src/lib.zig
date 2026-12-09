@@ -102,6 +102,10 @@ pub const collation = @import("collation");
 /// Script property (UAX #24)
 pub const scripts = @import("scripts");
 
+/// Unicode Security Mechanisms (UTS #39): confusables, identifier
+/// status/type, mixed-script and restriction levels.
+pub const security = @import("security");
+
 /// Line breaking (UAX #14)
 pub const line_break = @import("line_break");
 

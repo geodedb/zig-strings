@@ -373,6 +373,13 @@ pub fn build(b: *std.Build) void {
     case_mod.addImport("simd", simd_mod);
     normalization_mod.addImport("simd", simd_mod);
     normalization_mod.addImport("case", case_mod);
+    const ucd_security_mod = addLibModule(b, target, optimize, "ucd_security", "src/unicode/data/security_tables.zig", &.{});
+    const security_mod = addLibModule(b, target, optimize, "security", "src/unicode/security.zig", &.{
+        .{ .name = "types", .module = types_mod },
+        .{ .name = "scripts", .module = scripts_mod },
+        .{ .name = "normalization", .module = normalization_mod },
+        .{ .name = "ucd_security", .module = ucd_security_mod },
+    });
 
     const pool_mod = addLibModule(b, target, optimize, "pool", "src/util/pool.zig", &.{
         .{ .name = "types", .module = types_mod },
@@ -475,6 +482,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "sentence", .module = sentence_mod },
         .{ .name = "props", .module = props_mod },
         .{ .name = "case", .module = case_mod },
+        .{ .name = "security", .module = security_mod },
         .{ .name = "collation", .module = collation_mod },
         .{ .name = "scripts", .module = scripts_mod },
         .{ .name = "line_break", .module = line_break_mod },
@@ -640,6 +648,12 @@ pub fn build(b: *std.Build) void {
         .{ .name = "categories", .module = categories_mod },
         .{ .name = "ucd_grapheme_break", .module = ucd_grapheme_break_mod },
         .{ .name = "ucd_incb", .module = ucd_incb_mod },
+    })).step);
+    test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/security.zig", &.{
+        .{ .name = "types", .module = types_mod },
+        .{ .name = "scripts", .module = scripts_mod },
+        .{ .name = "normalization", .module = normalization_mod },
+        .{ .name = "ucd_security", .module = ucd_security_mod },
     })).step);
     test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/props.zig", &.{
         .{ .name = "types", .module = types_mod },

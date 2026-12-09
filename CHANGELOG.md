@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+Unicode Security Mechanisms, UTS #39 (FREYA-1940). Data is Unicode 17.0.0.
+
+### Added
+
+- New `security` module:
+  - `skeleton` and `areConfusable` (section 4): skeleton(X) =
+    NFD(map(NFD(X))) using confusables.txt. A skeleton is for comparison
+    only; never display or store it.
+  - `identifierStatus` (Allowed or Restricted) and `identifierType`
+    (`IdentifierTypeSet`), from IdentifierStatus.txt and
+    IdentifierType.txt.
+  - `scriptExtensions`, `augmentedScriptSet` and `resolvedScriptSet`
+    (section 5.1, with the Hanb, Jpan and Kore pseudo-scripts), plus
+    `isSingleScript` and `isMixedScript`.
+  - `restrictionLevel` (section 5.2), from ASCII-Only to Unrestricted,
+    against the General Security Profile.
+  - `hasMixedNumbers` and `digitZero` (section 5.3).
+  - `scriptCode` and `scriptFromCode` (ISO 15924).
+- Every text entry point refuses malformed UTF-8 with error.InvalidUtf8.
+- Conformance: the unmodified 17.0.0 confusables.txt, IdentifierStatus.txt,
+  IdentifierType.txt and ScriptExtensions.txt are embedded in tests:
+  - Identifier_Status, Identifier_Type and Script_Extensions are checked
+    for every code point.
+  - skeleton() applies every applicable confusables.txt mapping exactly:
+    5500 lines. The other 1065 have sources that NFD decomposes before
+    the lookup, so their pieces are mapped instead.
+- The fuzz suite checks the new APIs: they never panic, they refuse
+  malformed input, every string is confusable with itself, the skeleton
+  is in NFD, and mixed and single script agree.
+
+### Changed
+
+- `tools/generate_ucd.py` also downloads the UTS #39 files (from the
+  `security/` directory beside `ucd/`), ScriptExtensions.txt and
+  PropertyValueAliases.txt, and emits `security_tables.zig`. A
+  "# Version: X.Y.Z" header is now also version-checked.
+
 ## [0.4.0] - 2026-12-09
 
 Unicode 17.0 and a conformant normalizer (FREYA-1938).

@@ -17,7 +17,8 @@ import urllib.request
 from collections import defaultdict
 
 UNICODE_VERSION = "17.0.0"
-UCD_BASE_URL = f"https://www.unicode.org/Public/{UNICODE_VERSION}/ucd/"
+PUBLIC_BASE_URL = f"https://www.unicode.org/Public/{UNICODE_VERSION}/"
+UCD_BASE_URL = PUBLIC_BASE_URL + "ucd/"
 
 # Cache directory for downloaded files
 CACHE_DIR = os.path.join(os.path.dirname(__file__), ".ucd_cache")
@@ -33,9 +34,9 @@ def ucd_file_version(data: str) -> str | None:
     m = re.search(r"^# [A-Za-z]+-(\d+\.\d+\.\d+)\.txt", head, re.MULTILINE)
     if m:
         return m.group(1)
-    m = re.search(r"^# Version: (\d+)\.(\d+)\s*$", head, re.MULTILINE)
+    m = re.search(r"^# Version: (\d+)\.(\d+)(?:\.(\d+))?\s*$", head, re.MULTILINE)
     if m:
-        return f"{m.group(1)}.{m.group(2)}.0"
+        return f"{m.group(1)}.{m.group(2)}.{m.group(3) or 0}"
     return None
 
 
@@ -56,7 +57,11 @@ def download_file(filename: str) -> str:
         # would silently produce tables for the wrong version.
         print(f"Cached {filename} is {found}, not {UNICODE_VERSION}; refetching")
 
-    url = UCD_BASE_URL + filename
+    # UTS #39 data is published beside the UCD, not inside it.
+    if filename.startswith("security/"):
+        url = PUBLIC_BASE_URL + filename
+    else:
+        url = UCD_BASE_URL + filename
     print(f"Downloading {url}...")
     try:
         with urllib.request.urlopen(url) as response:
@@ -1987,6 +1992,181 @@ def generate_zig_nf_tables(ucd, version):
     return "\n".join(L)
 
 
+def _data_rows(path):
+    """Yields (lo, hi, fields) for each data line of a UCD-style file."""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = [x.strip() for x in line.split(";")]
+            r = parts[0]
+            if ".." in r:
+                lo, hi = (int(x, 16) for x in r.split(".."))
+            else:
+                lo = hi = int(r, 16)
+            yield lo, hi, parts[1:]
+
+
+# UTS #39 Identifier_Type values, in bit order (IdentifierTypeSet).
+ID_TYPES = [
+    "Not_Character",
+    "Deprecated",
+    "Default_Ignorable",
+    "Not_NFKC",
+    "Not_XID",
+    "Exclusion",
+    "Obsolete",
+    "Technical",
+    "Uncommon_Use",
+    "Limited_Use",
+    "Inclusion",
+    "Recommended",
+]
+
+
+def _merge_ranges(values):
+    """values: dict cp -> v. Returns [(lo, hi, v)] runs of equal v."""
+    out = []
+    for cp in sorted(values):
+        v = values[cp]
+        if out and out[-1][1] == cp - 1 and out[-1][2] == v:
+            out[-1][1] = cp
+        else:
+            out.append([cp, cp, v])
+    return out
+
+
+def generate_zig_security(ucd, version):
+    """UTS #39 data: confusables, Identifier_Status/Type, Script_Extensions,
+    script codes and decimal-digit zeros."""
+    # Script enum order = sorted long names from Scripts.txt (as in scripts.zig).
+    long_names = sorted({f[0] for _, _, f in _data_rows(f"{ucd}/Scripts.txt")})
+    index = {n: i for i, n in enumerate(long_names)}
+    code_of = {}
+    with open(f"{ucd}/PropertyValueAliases.txt", encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line.startswith("sc "):
+                continue
+            parts = [x.strip() for x in line.split(";")]
+            short, long_ = parts[1], parts[2]
+            if long_ in index:
+                code_of[long_] = short
+    assert len(code_of) == len(long_names), "missing sc alias"
+    by_code = {code_of[n]: index[n] for n in long_names}
+
+    # Script_Extensions (only listed code points; others default to {sc}).
+    scx_sets = []
+    set_ids = {}
+    scx = {}
+    for lo, hi, f in _data_rows(f"{ucd}/ScriptExtensions.txt"):
+        key = tuple(sorted(by_code[c] for c in f[0].split()))
+        if key not in set_ids:
+            set_ids[key] = len(scx_sets)
+            scx_sets.append(key)
+        for cp in range(lo, hi + 1):
+            scx[cp] = set_ids[key]
+    scx_runs = _merge_ranges(scx)
+
+    # Identifier_Status: Allowed ranges (default Restricted).
+    allowed = {}
+    for lo, hi, f in _data_rows(f"{ucd}/security/IdentifierStatus.txt"):
+        assert f[0] == "Allowed", f
+        for cp in range(lo, hi + 1):
+            allowed[cp] = 1
+    allowed_runs = _merge_ranges(allowed)
+
+    # Identifier_Type: bit sets (default Not_Character = bit 0).
+    bits = {}
+    for lo, hi, f in _data_rows(f"{ucd}/security/IdentifierType.txt"):
+        v = 0
+        for t in f[0].split():
+            v |= 1 << ID_TYPES.index(t)
+        for cp in range(lo, hi + 1):
+            bits[cp] = v
+    type_runs = _merge_ranges(bits)
+
+    # confusables.txt: source (one code point) -> prototype sequence.
+    conf = {}
+    for lo, hi, f in _data_rows(f"{ucd}/security/confusables.txt"):
+        assert lo == hi
+        conf[lo] = [int(x, 16) for x in f[0].split()]
+    conf_keys = sorted(conf)
+
+    # Decimal digits: the zero of each run of ten Nd characters.
+    zeros = set()
+    with open(f"{ucd}/UnicodeData.txt", encoding="utf-8") as f:
+        for line in f:
+            p = line.strip().split(";")
+            if len(p) > 6 and p[2] == "Nd" and p[6] != "":
+                zeros.add(int(p[0], 16) - int(p[6]))
+
+    L = []
+    L.append("//! Generated UTS #39 security data")
+    L.append("//! Unicode version: " + version)
+    L.append("//! DO NOT EDIT - generated by tools/generate_ucd.py")
+    L.append("")
+    L.append(f'pub const unicode_version = "{version}";')
+    L.append("")
+    L.append("/// ISO 15924 code of each Script enum value (scripts.zig order).")
+    L.append("pub const script_codes = [_]*const [4]u8{")
+    for n in long_names:
+        L.append(f'    "{code_of[n]}", // {n}')
+    L.append("};")
+    L.append("")
+    L.append("/// Distinct Script_Extensions sets (Script enum values).")
+    L.append("pub const scx_sets = [_][]const u8{")
+    for key in scx_sets:
+        L.append("    &.{ " + ", ".join(str(k) for k in key) + " },")
+    L.append("};")
+    L.append("")
+    L.append("/// Script_Extensions runs: (lo << 40) | (hi << 16) | set index.")
+    L.append("pub const scx_runs = [_]u64{")
+    for lo, hi, v in scx_runs:
+        L.append(f"    0x{(lo << 40) | (hi << 16) | v:X},")
+    L.append("};")
+    L.append("")
+    L.append("/// Identifier_Status=Allowed runs: (lo << 32) | hi.")
+    L.append("pub const allowed_runs = [_]u64{")
+    for lo, hi, _ in allowed_runs:
+        L.append(f"    0x{(lo << 32) | hi:X},")
+    L.append("};")
+    L.append("")
+    L.append("/// Identifier_Type runs: (lo << 40) | (hi << 16) | type bits.")
+    L.append("pub const type_runs = [_]u64{")
+    for lo, hi, v in type_runs:
+        L.append(f"    0x{(lo << 40) | (hi << 16) | v:X},")
+    L.append("};")
+    L.append("")
+    L.append(f"/// confusables.txt sources ({len(conf_keys)}), sorted.")
+    L.append("pub const conf_keys = [_]u32{")
+    for i in range(0, len(conf_keys), 8):
+        L.append("    " + " ".join(f"0x{c:X}," for c in conf_keys[i : i + 8]))
+    L.append("};")
+    offs, data = [0], []
+    for c in conf_keys:
+        data.extend(conf[c])
+        offs.append(len(data))
+    L.append("pub const conf_offs = [_]u16{")
+    for i in range(0, len(offs), 12):
+        L.append("    " + " ".join(f"{o}," for o in offs[i : i + 12]))
+    L.append("};")
+    L.append("pub const conf_data = [_]u21{")
+    for i in range(0, len(data), 8):
+        L.append("    " + " ".join(f"0x{c:X}," for c in data[i : i + 8]))
+    L.append("};")
+    L.append("")
+    zs = sorted(zeros)
+    L.append(f"/// First code point (value 0) of each decimal-digit run ({len(zs)}).")
+    L.append("pub const digit_zeros = [_]u21{")
+    for i in range(0, len(zs), 8):
+        L.append("    " + " ".join(f"0x{c:X}," for c in zs[i : i + 8]))
+    L.append("};")
+    L.append("")
+    return "\n".join(L)
+
+
 def generate_zig_identifier_table(xid_start: set[int], xid_continue: set[int]) -> str:
     """Generate Zig source for identifier syntax properties."""
     lines = []
@@ -2261,6 +2441,18 @@ def main():
         "DerivedCoreProperties.txt",
     ):
         download_file(name)
+    for name in (
+        "ScriptExtensions.txt",
+        "PropertyValueAliases.txt",
+        "security/confusables.txt",
+        "security/IdentifierStatus.txt",
+        "security/IdentifierType.txt",
+    ):
+        download_file(name)
+    security_zig = generate_zig_security(CACHE_DIR, UNICODE_VERSION)
+    with open(os.path.join(output_dir, "security_tables.zig"), "w") as f:
+        f.write(security_zig)
+    print(f"  Generated security_tables.zig ({len(security_zig)} bytes)")
     nf_zig = generate_zig_nf_tables(CACHE_DIR, UNICODE_VERSION)
     with open(os.path.join(output_dir, "nf_tables.zig"), "w") as f:
         f.write(nf_zig)

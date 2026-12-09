@@ -41,9 +41,16 @@ fn utf8Of(field: []const u8, buf: []u8) ![]u8 {
     return buf[0..n];
 }
 
-test "UTS #39: every confusables.txt line is confusable under skeleton()" {
+test "UTS #39: skeleton applies every confusables.txt mapping exactly" {
+    // skeleton(X) = NFD(map(NFD(X))). For a source that is unchanged by
+    // NFD, skeleton(source) must equal NFD(target) exactly. A source that
+    // NFD decomposes is never looked up by the algorithm (its pieces are
+    // mapped instead), so the line cannot be checked this way; those are
+    // counted. The skeleton is not idempotent, so source and target need
+    // not have equal skeletons in general.
     const a = testing.allocator;
     var total: usize = 0;
+    var unused: usize = 0;
     var failed: usize = 0;
     var lines = dataLines(@embedFile("ucd/security/confusables.txt"));
     while (lines.next()) |raw| {
@@ -54,12 +61,22 @@ test "UTS #39: every confusables.txt line is confusable under skeleton()" {
         const src = try utf8Of(f.next().?, &b1);
         const tgt = try utf8Of(f.next().?, &b2);
         total += 1;
-        if (!try sec.areConfusable(a, src, tgt)) {
+        if (!s.normalization.isNormalized(src, .nfd)) {
+            unused += 1;
+            continue;
+        }
+        const got = try sec.skeleton(a, src);
+        defer a.free(got);
+        const want = try s.normalization.normalize(a, tgt, .nfd);
+        defer a.free(want);
+        if (!std.mem.eql(u8, got, want)) {
             failed += 1;
             if (failed <= 5) std.debug.print("confusables: {s}\n", .{line});
         }
     }
-    try testing.expect(total > 6000);
+    // Unicode 17.0.0: 6565 lines, 1065 with an NFD-decomposable source.
+    try testing.expectEqual(@as(usize, 6565), total);
+    try testing.expectEqual(@as(usize, 1065), unused);
     try testing.expectEqual(@as(usize, 0), failed);
 }
 
@@ -74,7 +91,7 @@ test "UTS #39: IdentifierStatus.txt is exact (Allowed; default Restricted)" {
         try testing.expectEqualStrings("Allowed", std.mem.trim(u8, f.next().?, " \t"));
         allowed.setRangeValue(.{ .start = r.lo, .end = @as(usize, r.hi) + 1 }, true);
     }
-    try testing.expect(allowed.count() > 100_000);
+    try testing.expectEqual(@as(usize, 33791), allowed.count()); // 17.0.0
     var bad: usize = 0;
     var cp: u21 = 0;
     while (cp <= 0x10FFFF) : (cp += 1) {

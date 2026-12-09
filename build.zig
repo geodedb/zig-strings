@@ -756,6 +756,9 @@ pub fn build(b: *std.Build) void {
     const uts39_conformance_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/uts39_conformance.zig", &strings_import));
     test_integration_step.dependOn(&uts39_conformance_run.step);
     test_step.dependOn(&uts39_conformance_run.step);
+    const width_conformance_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/width_conformance.zig", &strings_import));
+    test_integration_step.dependOn(&width_conformance_run.step);
+    test_step.dependOn(&width_conformance_run.step);
     const fuzz_unicode_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/fuzz_unicode.zig", &strings_import));
     test_integration_step.dependOn(&fuzz_unicode_run.step);
     test_step.dependOn(&fuzz_unicode_run.step);

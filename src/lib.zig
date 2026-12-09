@@ -106,6 +106,10 @@ pub const scripts = @import("scripts");
 /// status/type, mixed-script and restriction levels.
 pub const security = @import("security");
 
+/// Display width for terminals: UAX #11 East_Asian_Width, wcwidth-style
+/// code point widths, grapheme-cluster string widths (FREYA-1941).
+pub const width = @import("width");
+
 /// Line breaking (UAX #14)
 pub const line_break = @import("line_break");
 
@@ -232,6 +236,9 @@ pub const icu = @import("icu");
 // ============================================================
 // Legacy Encodings
 // ============================================================
+
+/// Shared legacy-encoding errors and the strict/replacement `Mode`.
+pub const legacy_encoding_errors = @import("legacy_encoding_errors");
 
 /// Windows code pages (CP1250-1258, CP437, CP850)
 pub const windows_codepage = @import("windows_codepage");

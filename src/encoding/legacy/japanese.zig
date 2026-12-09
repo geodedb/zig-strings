@@ -23,19 +23,44 @@ pub const JapaneseEncoding = enum {
     ShiftJIS,
     EUCJP,
 
-    /// Decode bytes to UTF-8
+    /// Decode to UTF-8. Refuses invalid or unmapped sequences
+    /// (error.InvalidSequence); see `decodeWithReplacement`.
     pub fn decode(self: JapaneseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .strict);
+    }
+
+    /// Decode to UTF-8, writing U+FFFD for invalid or unmapped sequences
+    /// (explicit opt-in to lossy decoding).
+    pub fn decodeWithReplacement(self: JapaneseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .replace_decode);
+    }
+
+    /// Encode UTF-8. Refuses malformed UTF-8 (error.InvalidUtf8) and
+    /// characters it cannot map (error.UnmappableCharacter); see
+    /// `encodeWithReplacement`.
+    pub fn encode(self: JapaneseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.encodeMode(allocator, input, .strict);
+    }
+
+    /// Encode UTF-8, writing the ASCII byte `replacement` for each
+    /// character that cannot be mapped (explicit opt-in to lossy encoding).
+    pub fn encodeWithReplacement(self: JapaneseEncoding, allocator: std.mem.Allocator, input: []const u8, replacement: u8) ![]u8 {
+        return self.encodeMode(allocator, input, try legacy_errors.Mode.replaceEncode(replacement));
+    }
+
+    pub fn decodeMode(self: JapaneseEncoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         return switch (self) {
-            .ShiftJIS => decodeShiftJIS(allocator, input),
-            .EUCJP => decodeEUCJP(allocator, input),
+            .ShiftJIS => decodeShiftJIS(allocator, input, m),
+            .EUCJP => decodeEUCJP(allocator, input, m),
         };
     }
 
-    /// Encode UTF-8 to this encoding
-    pub fn encode(self: JapaneseEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+    pub fn encodeMode(self: JapaneseEncoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
+        // Strict: malformed UTF-8 is refused before anything is encoded.
+        if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         return switch (self) {
-            .ShiftJIS => encodeShiftJIS(allocator, input),
-            .EUCJP => encodeEUCJP(allocator, input),
+            .ShiftJIS => encodeShiftJIS(allocator, input, m),
+            .EUCJP => encodeEUCJP(allocator, input, m),
         };
     }
 
@@ -60,7 +85,7 @@ pub const EncodingError = legacy_errors.LegacyEncodingError;
 /// - 0xA1-0xDF: Half-width katakana (JIS X 0201)
 /// - 0x81-0x9F, 0xE0-0xFC: First byte of double-byte
 /// - Second byte: 0x40-0x7E, 0x80-0xFC
-fn decodeShiftJIS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeShiftJIS(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -75,12 +100,12 @@ fn decodeShiftJIS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
         } else if (b1 >= 0xA1 and b1 <= 0xDF) {
             // Half-width katakana (JIS X 0201)
             const codepoint = jis0201Katakana(b1);
-            try appendCodepoint(&result, allocator, codepoint);
+            try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
             i += 1;
         } else if ((b1 >= 0x81 and b1 <= 0x9F) or (b1 >= 0xE0 and b1 <= 0xFC)) {
             // Double-byte character
             if (i + 1 >= input.len) {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
                 continue;
             }
@@ -88,14 +113,14 @@ fn decodeShiftJIS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             const b2 = input[i + 1];
             if ((b2 >= 0x40 and b2 <= 0x7E) or (b2 >= 0x80 and b2 <= 0xFC)) {
                 const codepoint = lookupShiftJIS(b1, b2);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -103,24 +128,21 @@ fn decodeShiftJIS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeShiftJIS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeShiftJIS(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             // ASCII
             try result.append(allocator, @intCast(codepoint));
         } else if (codepoint >= 0xFF61 and codepoint <= 0xFF9F) {
@@ -134,7 +156,7 @@ fn encodeShiftJIS(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 try result.append(allocator, bytes[1]);
             } else {
                 // Cannot encode - use question mark
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 
@@ -211,7 +233,7 @@ fn reverseShiftJIS(codepoint: u21) ?[2]u8 {
 /// - 0x8E + 0xA1-0xDF: Half-width katakana (JIS X 0201)
 /// - 0xA1-0xFE + 0xA1-0xFE: JIS X 0208
 /// - 0x8F + 0xA1-0xFE + 0xA1-0xFE: JIS X 0212
-fn decodeEUCJP(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeEUCJP(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -228,10 +250,10 @@ fn decodeEUCJP(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             const b2 = input[i + 1];
             if (b2 >= 0xA1 and b2 <= 0xDF) {
                 const codepoint = jis0201Katakana(b2);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else if (b1 == 0x8F and i + 2 < input.len) {
@@ -240,10 +262,10 @@ fn decodeEUCJP(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             const b3 = input[i + 2];
             if (b2 >= 0xA1 and b2 <= 0xFE and b3 >= 0xA1 and b3 <= 0xFE) {
                 const codepoint = lookupJIS0212(b2 - 0xA0, b3 - 0xA0);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 3;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else if (b1 >= 0xA1 and b1 <= 0xFE and i + 1 < input.len) {
@@ -251,14 +273,14 @@ fn decodeEUCJP(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             const b2 = input[i + 1];
             if (b2 >= 0xA1 and b2 <= 0xFE) {
                 const codepoint = lookupJIS0208(b1 - 0xA0, b2 - 0xA0);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -266,24 +288,21 @@ fn decodeEUCJP(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeEUCJP(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeEUCJP(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             // ASCII
             try result.append(allocator, @intCast(codepoint));
         } else if (codepoint >= 0xFF61 and codepoint <= 0xFF9F) {
@@ -305,7 +324,7 @@ fn encodeEUCJP(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                     try result.append(allocator, rc[1] + 0xA0);
                 } else {
                     // Cannot encode
-                    try result.append(allocator, '?');
+                    try legacy_errors.unencodable(&result, allocator, m);
                 }
             }
         }

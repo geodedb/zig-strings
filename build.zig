@@ -380,6 +380,14 @@ pub fn build(b: *std.Build) void {
         .{ .name = "normalization", .module = normalization_mod },
         .{ .name = "ucd_security", .module = ucd_security_mod },
     });
+    const ucd_width_mod = addLibModule(b, target, optimize, "ucd_width", "src/unicode/data/width_tables.zig", &.{});
+    const width_mod = addLibModule(b, target, optimize, "width", "src/unicode/width.zig", &.{
+        .{ .name = "types", .module = types_mod },
+        .{ .name = "categories", .module = categories_mod },
+        .{ .name = "props", .module = props_mod },
+        .{ .name = "grapheme", .module = grapheme_mod },
+        .{ .name = "ucd_width", .module = ucd_width_mod },
+    });
 
     const pool_mod = addLibModule(b, target, optimize, "pool", "src/util/pool.zig", &.{
         .{ .name = "types", .module = types_mod },
@@ -483,6 +491,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "props", .module = props_mod },
         .{ .name = "case", .module = case_mod },
         .{ .name = "security", .module = security_mod },
+        .{ .name = "width", .module = width_mod },
         .{ .name = "collation", .module = collation_mod },
         .{ .name = "scripts", .module = scripts_mod },
         .{ .name = "line_break", .module = line_break_mod },
@@ -518,6 +527,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "locale", .module = locale_mod },
         .{ .name = "icu", .module = icu_mod },
         // Legacy encodings
+        .{ .name = "legacy_encoding_errors", .module = legacy_encoding_errors_mod },
         .{ .name = "windows_codepage", .module = windows_codepage_mod },
         .{ .name = "iso8859", .module = iso8859_mod },
         .{ .name = "chinese_encoding", .module = chinese_encoding_mod },
@@ -618,6 +628,11 @@ pub fn build(b: *std.Build) void {
         .{ .name = "codepoint", .module = codepoint_mod },
     })).step);
 
+    // The legacy codecs' own unit tests (they were never run before).
+    for ([_][]const u8{ "windows", "iso8859", "chinese", "japanese", "korean", "big5" }) |name| {
+        test_encoding_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, b.fmt("src/encoding/legacy/{s}.zig", .{name}), &legacy_err_import)).step);
+    }
+
     // ============================================================
     // Unicode Tests
     // ============================================================
@@ -648,6 +663,13 @@ pub fn build(b: *std.Build) void {
         .{ .name = "categories", .module = categories_mod },
         .{ .name = "ucd_grapheme_break", .module = ucd_grapheme_break_mod },
         .{ .name = "ucd_incb", .module = ucd_incb_mod },
+    })).step);
+    test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/width.zig", &.{
+        .{ .name = "types", .module = types_mod },
+        .{ .name = "categories", .module = categories_mod },
+        .{ .name = "props", .module = props_mod },
+        .{ .name = "grapheme", .module = grapheme_mod },
+        .{ .name = "ucd_width", .module = ucd_width_mod },
     })).step);
     test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/security.zig", &.{
         .{ .name = "types", .module = types_mod },
@@ -756,6 +778,9 @@ pub fn build(b: *std.Build) void {
     const uts39_conformance_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/uts39_conformance.zig", &strings_import));
     test_integration_step.dependOn(&uts39_conformance_run.step);
     test_step.dependOn(&uts39_conformance_run.step);
+    const width_conformance_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/width_conformance.zig", &strings_import));
+    test_integration_step.dependOn(&width_conformance_run.step);
+    test_step.dependOn(&width_conformance_run.step);
     const fuzz_unicode_run = b.addRunArtifact(addLibTest(b, target, optimize, "tests/fuzz_unicode.zig", &strings_import));
     test_integration_step.dependOn(&fuzz_unicode_run.step);
     test_step.dependOn(&fuzz_unicode_run.step);

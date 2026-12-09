@@ -21,19 +21,44 @@ pub const KoreanEncoding = enum {
     EUCKR,
     CP949,
 
-    /// Decode bytes to UTF-8
+    /// Decode to UTF-8. Refuses invalid or unmapped sequences
+    /// (error.InvalidSequence); see `decodeWithReplacement`.
     pub fn decode(self: KoreanEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .strict);
+    }
+
+    /// Decode to UTF-8, writing U+FFFD for invalid or unmapped sequences
+    /// (explicit opt-in to lossy decoding).
+    pub fn decodeWithReplacement(self: KoreanEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .replace_decode);
+    }
+
+    /// Encode UTF-8. Refuses malformed UTF-8 (error.InvalidUtf8) and
+    /// characters it cannot map (error.UnmappableCharacter); see
+    /// `encodeWithReplacement`.
+    pub fn encode(self: KoreanEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.encodeMode(allocator, input, .strict);
+    }
+
+    /// Encode UTF-8, writing the ASCII byte `replacement` for each
+    /// character that cannot be mapped (explicit opt-in to lossy encoding).
+    pub fn encodeWithReplacement(self: KoreanEncoding, allocator: std.mem.Allocator, input: []const u8, replacement: u8) ![]u8 {
+        return self.encodeMode(allocator, input, try legacy_errors.Mode.replaceEncode(replacement));
+    }
+
+    pub fn decodeMode(self: KoreanEncoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         return switch (self) {
-            .EUCKR => decodeEUCKR(allocator, input),
-            .CP949 => decodeCP949(allocator, input),
+            .EUCKR => decodeEUCKR(allocator, input, m),
+            .CP949 => decodeCP949(allocator, input, m),
         };
     }
 
-    /// Encode UTF-8 to this encoding
-    pub fn encode(self: KoreanEncoding, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+    pub fn encodeMode(self: KoreanEncoding, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
+        // Strict: malformed UTF-8 is refused before anything is encoded.
+        if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         return switch (self) {
-            .EUCKR => encodeEUCKR(allocator, input),
-            .CP949 => encodeCP949(allocator, input),
+            .EUCKR => encodeEUCKR(allocator, input, m),
+            .CP949 => encodeCP949(allocator, input, m),
         };
     }
 
@@ -61,7 +86,7 @@ pub const EncodingError = legacy_errors.LegacyEncodingError;
 /// - Rows 1-12: Symbols, numbers, Greek, Cyrillic, etc.
 /// - Rows 16-40: 2,350 Hangul syllables (KS C 5601)
 /// - Rows 42-93: 4,888 Hanja (Chinese characters)
-fn decodeEUCKR(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeEUCKR(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -78,14 +103,14 @@ fn decodeEUCKR(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             if (b2 >= 0xA1 and b2 <= 0xFE) {
                 // Valid EUC-KR double-byte sequence
                 const codepoint = lookupKSX1001(b1 - 0xA0, b2 - 0xA0);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -93,24 +118,21 @@ fn decodeEUCKR(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeEUCKR(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeEUCKR(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             // ASCII
             try result.append(allocator, @intCast(codepoint));
         } else {
@@ -121,7 +143,7 @@ fn encodeEUCKR(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                 try result.append(allocator, rc[1] + 0xA0);
             } else {
                 // Cannot encode - use question mark
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 
@@ -142,7 +164,7 @@ fn encodeEUCKR(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
 ///   - Second byte: 0x41-0x5A, 0x61-0x7A, 0x81-0xFE
 ///
 /// CP949 covers all 11,172 modern Hangul syllables (U+AC00-U+D7A3)
-fn decodeCP949(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn decodeCP949(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -159,15 +181,15 @@ fn decodeCP949(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             if (b2 >= 0xA1 and b2 <= 0xFE) {
                 // Standard EUC-KR range
                 const codepoint = lookupKSX1001(b1 - 0xA0, b2 - 0xA0);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else if (isCP949SecondByte(b2)) {
                 // CP949 extension
                 const codepoint = lookupCP949Extension(b1, b2);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else if (b1 >= 0x81 and b1 <= 0xC6 and i + 1 < input.len) {
@@ -175,14 +197,14 @@ fn decodeCP949(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
             if (isCP949SecondByte(b2)) {
                 // CP949 extension for additional Hangul
                 const codepoint = lookupCP949Extension(b1, b2);
-                try appendCodepoint(&result, allocator, codepoint);
+                try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
                 i += 2;
             } else {
-                try appendCodepoint(&result, allocator, 0xFFFD);
+                try legacy_errors.undecodable(&result, allocator, m);
                 i += 1;
             }
         } else {
-            try appendCodepoint(&result, allocator, 0xFFFD);
+            try legacy_errors.undecodable(&result, allocator, m);
             i += 1;
         }
     }
@@ -190,24 +212,21 @@ fn decodeCP949(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-fn encodeCP949(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+fn encodeCP949(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
     var result: std.ArrayListUnmanaged(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < input.len) {
-        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + len > input.len) break;
+        const len = std.unicode.utf8ByteSequenceLength(input[i]) catch return error.InvalidUtf8;
+        if (i + len > input.len) return error.InvalidUtf8;
 
-        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch {
-            i += 1;
-            continue;
-        };
+        const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             // ASCII
             try result.append(allocator, @intCast(codepoint));
         } else {
@@ -223,7 +242,7 @@ fn encodeCP949(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
                     try result.append(allocator, bytes[0]);
                     try result.append(allocator, bytes[1]);
                 } else {
-                    try result.append(allocator, '?');
+                    try legacy_errors.unencodable(&result, allocator, m);
                 }
             }
         }
@@ -355,9 +374,9 @@ fn lookupCP949Extension(b1: u8, b2: u8) u21 {
         return cp949_hangul[idx];
     }
 
-    // For unmapped characters, try to compute Hangul syllable directly
-    // Modern Hangul syllables are U+AC00 to U+D7A3
-    return computeCP949Hangul(b1, b2);
+    // Not in the table: undecodable. (A former "computed" fallback
+    // guessed U+AC00 + index, which is not the CP949 mapping.)
+    return 0xFFFD;
 }
 
 fn cp949Index(b1: u8, b2: u8) usize {
@@ -383,25 +402,6 @@ fn cp949Index(b1: u8, b2: u8) usize {
     }
 
     return row * 178 + col;
-}
-
-fn computeCP949Hangul(b1: u8, b2: u8) u21 {
-    // Simplified computation for Hangul syllables not in lookup table
-    // The actual mapping is complex and uses a specific ordering
-    const idx = cp949Index(b1, b2);
-
-    // CP949 orders Hangul syllables in a specific way
-    // This is a simplified approximation
-    if (idx < 8822) { // Number of extended Hangul positions
-        const base: u21 = 0xAC00;
-        // Map idx to Hangul syllable
-        // Note: This is approximate; full implementation needs complete table
-        if (base + idx <= 0xD7A3) {
-            return @intCast(base + idx);
-        }
-    }
-
-    return 0xFFFD;
 }
 
 /// Reverse lookup for CP949 extension
@@ -433,34 +433,7 @@ fn reverseCP949Extension(codepoint: u21) ?[2]u8 {
         }
     }
 
-    // Try to compute for Hangul syllables
-    if (codepoint >= 0xAC00 and codepoint <= 0xD7A3) {
-        const idx = codepoint - 0xAC00;
-        const row: usize = @intCast(idx / 178);
-        const col: usize = @intCast(idx % 178);
-
-        if (row < 70) {
-            var b1: u8 = undefined;
-            var b2: u8 = undefined;
-
-            if (row < 32) {
-                b1 = @intCast(row + 0x81);
-            } else {
-                b1 = @intCast(row - 32 + 0xA1);
-            }
-
-            if (col < 26) {
-                b2 = @intCast(col + 0x41);
-            } else if (col < 52) {
-                b2 = @intCast(col - 26 + 0x61);
-            } else {
-                b2 = @intCast(col - 52 + 0x81);
-            }
-
-            return .{ b1, b2 };
-        }
-    }
-
+    // Not in the table: unencodable (no computed guess; see lookupCP949Extension).
     return null;
 }
 

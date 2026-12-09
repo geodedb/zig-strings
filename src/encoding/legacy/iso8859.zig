@@ -55,27 +55,46 @@ pub const ISO8859 = enum {
     Latin9, // ISO-8859-15: Western European + Euro
     Latin10, // ISO-8859-16: South-Eastern European
 
-    /// Decode ISO-8859 bytes to UTF-8
+    /// Decode to UTF-8. Refuses bytes the code page leaves undefined
+    /// (error.InvalidSequence); see `decodeWithReplacement`.
     pub fn decode(self: ISO8859, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .strict);
+    }
+
+    /// Decode to UTF-8, writing U+FFFD for undefined bytes (explicit
+    /// opt-in to lossy decoding).
+    pub fn decodeWithReplacement(self: ISO8859, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.decodeMode(allocator, input, .replace_decode);
+    }
+
+    /// Encode UTF-8. Refuses malformed UTF-8 (error.InvalidUtf8) and
+    /// characters it cannot map (error.UnmappableCharacter); see
+    /// `encodeWithReplacement`.
+    pub fn encode(self: ISO8859, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+        return self.encodeMode(allocator, input, .strict);
+    }
+
+    /// Encode UTF-8, writing the ASCII byte `replacement` for each
+    /// character that cannot be mapped (explicit opt-in to lossy encoding).
+    pub fn encodeWithReplacement(self: ISO8859, allocator: std.mem.Allocator, input: []const u8, replacement: u8) ![]u8 {
+        return self.encodeMode(allocator, input, try legacy_errors.Mode.replaceEncode(replacement));
+    }
+
+    /// Decode ISO-8859 bytes to UTF-8 with an explicit error mode.
+    pub fn decodeMode(self: ISO8859, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         var result: std.ArrayListUnmanaged(u8) = .empty;
         errdefer result.deinit(allocator);
 
         for (input) |byte| {
-            const cp = self.byteToCodepoint(byte);
-
-            var buf: [4]u8 = undefined;
-            const len = std.unicode.utf8Encode(cp, &buf) catch {
-                try result.appendSlice(allocator, "\xEF\xBF\xBD");
-                continue;
-            };
-            try result.appendSlice(allocator, buf[0..len]);
+            // 0xFFFD in a table marks a byte the part leaves undefined.
+            try legacy_errors.appendDecoded(&result, allocator, self.byteToCodepoint(byte), m);
         }
 
         return result.toOwnedSlice(allocator);
     }
 
-    /// Encode UTF-8 to ISO-8859 bytes
-    pub fn encode(self: ISO8859, allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+    /// Encode UTF-8 to ISO-8859 bytes with an explicit error mode.
+    pub fn encodeMode(self: ISO8859, allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.Mode) ![]u8 {
         var result: std.ArrayListUnmanaged(u8) = .empty;
         errdefer result.deinit(allocator);
 
@@ -83,10 +102,12 @@ pub const ISO8859 = enum {
         if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         var iter = std.unicode.Utf8Iterator{ .bytes = input, .i = 0 };
         while (iter.nextCodepoint()) |cp| {
-            if (self.codepointToByte(cp)) |byte| {
+            // U+FFFD marks undefined table slots; never a mapping.
+            if (cp != 0xFFFD and self.codepointToByte(cp) != null) {
+                const byte = self.codepointToByte(cp).?;
                 try result.append(allocator, byte);
             } else {
-                try result.append(allocator, '?');
+                try legacy_errors.unencodable(&result, allocator, m);
             }
         }
 

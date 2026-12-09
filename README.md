@@ -1,6 +1,6 @@
 # ZigStr - Unicode String Library for Zig
 
-A comprehensive Unicode string manipulation library for Zig with full UTF-8/UTF-16/UTF-32 support, Small String Optimization (SSO), and Unicode 15.1 compliance.
+A comprehensive Unicode string manipulation library for Zig with full UTF-8/UTF-16/UTF-32 support, Small String Optimization (SSO), and Unicode 17.0 compliance.
 
 ## Status
 

@@ -14,7 +14,7 @@
 //! ## Features
 //!
 //! - **Multiple Encodings**: UTF-8, UTF-16 (LE/BE), UTF-32 (LE/BE), ASCII, Latin-1
-//! - **Unicode Support**: Full Unicode 15.1 character properties and algorithms
+//! - **Unicode Support**: Full Unicode 17.0 character properties and algorithms
 //! - **Normalization**: NFC, NFD, NFKC, NFKD normalization forms (UAX #15)
 //! - **Segmentation**: Grapheme clusters, words, sentences (UAX #29)
 //! - **Case Conversion**: Full upper/lower/title case mapping (Unicode-aware)

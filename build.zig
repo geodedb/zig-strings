@@ -164,7 +164,9 @@ pub fn build(b: *std.Build) void {
     // Wire generated UCD General Category table into categories module
     categories_mod.addImport("ucd_general_category", ucd_general_category_mod);
 
+    const ucd_nf_mod = addLibModule(b, target, optimize, "ucd_nf", "src/unicode/data/nf_tables.zig", &.{});
     const normalization_mod = addLibModule(b, target, optimize, "normalization", "src/unicode/normalization.zig", &.{
+        .{ .name = "ucd_nf", .module = ucd_nf_mod },
         .{ .name = "types", .module = types_mod },
         .{ .name = "codepoint", .module = codepoint_mod },
         .{ .name = "categories", .module = categories_mod },
@@ -370,6 +372,7 @@ pub fn build(b: *std.Build) void {
     // Wire SIMD acceleration into case and normalization modules for fast ASCII paths
     case_mod.addImport("simd", simd_mod);
     normalization_mod.addImport("simd", simd_mod);
+    normalization_mod.addImport("case", case_mod);
 
     const pool_mod = addLibModule(b, target, optimize, "pool", "src/util/pool.zig", &.{
         .{ .name = "types", .module = types_mod },
@@ -619,6 +622,8 @@ pub fn build(b: *std.Build) void {
         .{ .name = "ucd_general_category", .module = ucd_general_category_mod },
     })).step);
     test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/normalization.zig", &.{
+        .{ .name = "ucd_nf", .module = ucd_nf_mod },
+        .{ .name = "case", .module = case_mod },
         .{ .name = "types", .module = types_mod },
         .{ .name = "codepoint", .module = codepoint_mod },
         .{ .name = "categories", .module = categories_mod },

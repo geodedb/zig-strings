@@ -134,7 +134,10 @@ fn encodeGB2312(allocator: std.mem.Allocator, input: []const u8, m: legacy_error
 
         const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             // ASCII
             try result.append(allocator, @intCast(codepoint));
         } else {
@@ -206,7 +209,10 @@ fn encodeGBK(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors.M
 
         const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             try result.append(allocator, @intCast(codepoint));
         } else {
             const gbk = reverseGBK(codepoint);
@@ -256,8 +262,10 @@ fn decodeGB18030(allocator: std.mem.Allocator, input: []const u8, m: legacy_erro
 
                 if (b3 >= 0x81 and b3 <= 0xFE and b4 >= 0x30 and b4 <= 0x39) {
                     // Valid 4-byte GB18030 sequence
-                    const codepoint = decode4ByteGB18030(b1, b2, b3, b4);
-                    try legacy_errors.appendDecoded(&result, allocator, codepoint, m);
+                    // Exact (WHATWG ranges): a real U+FFFD is valid here.
+                    if (decode4ByteGB18030(b1, b2, b3, b4)) |codepoint| {
+                        try legacy_errors.appendScalar(&result, allocator, codepoint);
+                    } else try legacy_errors.undecodable(&result, allocator, m);
                     i += 4;
                     continue;
                 }
@@ -296,13 +304,15 @@ fn encodeGB18030(allocator: std.mem.Allocator, input: []const u8, m: legacy_erro
             // ASCII - 1 byte
             try result.append(allocator, @intCast(codepoint));
         } else {
-            // Try 2-byte GBK first
-            const gbk = reverseGBK(codepoint);
-            if (gbk) |bytes| {
+            // The exact four-byte ranges first: they never hold a two-byte
+            // character, and they cover U+FFFD, which the partial two-byte
+            // tables use as an empty-slot marker.
+            if (gb18030FourBytePointer(codepoint)) |pointer| {
+                try result.appendSlice(allocator, &pointerBytes(pointer));
+            } else if (codepoint != 0xFFFD and reverseGBK(codepoint) != null) {
+                const bytes = reverseGBK(codepoint).?;
                 try result.append(allocator, bytes[0]);
                 try result.append(allocator, bytes[1]);
-            } else if (gb18030FourBytePointer(codepoint)) |pointer| {
-                try result.appendSlice(allocator, &pointerBytes(pointer));
             } else {
                 // Two-byte character missing from the partial GBK table,
                 // or a code point GB18030 does not encode.
@@ -317,13 +327,13 @@ fn encodeGB18030(allocator: std.mem.Allocator, input: []const u8, m: legacy_erro
 }
 
 /// Decode a 4-byte GB18030 sequence (WHATWG "index gb18030 ranges code
-/// point"). Returns 0xFFFD (undecodable) for pointers with no code point.
-fn decode4ByteGB18030(b1: u8, b2: u8, b3: u8, b4: u8) u21 {
+/// point"). Returns null for pointers with no code point.
+fn decode4ByteGB18030(b1: u8, b2: u8, b3: u8, b4: u8) ?u21 {
     const pointer: u32 = (@as(u32, b1 - 0x81) * 12600) +
         (@as(u32, b2 - 0x30) * 1260) +
         (@as(u32, b3 - 0x81) * 10) +
         (@as(u32, b4 - 0x30));
-    if ((pointer > 39419 and pointer < 189000) or pointer > 1237575) return 0xFFFD;
+    if ((pointer > 39419 and pointer < 189000) or pointer > 1237575) return null;
     if (pointer == 7457) return 0xE7C7;
     if (pointer >= 189000) return @intCast(0x10000 + (pointer - 189000));
     // Last range whose pointer is <= pointer.
@@ -649,7 +659,7 @@ test "GB18030 four-byte form is exact and injective over every scalar value" {
     while (cp <= 0x10FFFF) : (cp += 1) {
         const p = gb18030FourBytePointer(cp) orelse continue;
         const b = pointerBytes(p);
-        try std.testing.expectEqual(cp, decode4ByteGB18030(b[0], b[1], b[2], b[3]));
+        try std.testing.expectEqual(@as(?u21, cp), decode4ByteGB18030(b[0], b[1], b[2], b[3]));
         if (cp < 0x10000 and cp != 0xE7C7) {
             // Pointers rise with code points inside the BMP ranges.
             if (last) |l| try std.testing.expect(p > l);
@@ -661,6 +671,6 @@ test "GB18030 four-byte form is exact and injective over every scalar value" {
     try std.testing.expectEqual(@as(usize, 39420 - 19), bmp_count);
     try std.testing.expectEqual(@as(?u32, null), gb18030FourBytePointer(0xE5E5));
     try std.testing.expectEqual(@as(?u32, null), gb18030FourBytePointer(0x1E3F));
-    try std.testing.expectEqual(@as(u21, 0xFFFD), decode4ByteGB18030(0x84, 0x31, 0xA5, 0x30)); // pointer 39420
-    try std.testing.expectEqual(@as(u21, 0xFFFD), decode4ByteGB18030(0xE3, 0x32, 0x9A, 0x36)); // pointer 1237576
+    try std.testing.expectEqual(@as(?u21, null), decode4ByteGB18030(0x84, 0x31, 0xA5, 0x30)); // pointer 39420
+    try std.testing.expectEqual(@as(?u21, null), decode4ByteGB18030(0xE3, 0x32, 0x9A, 0x36)); // pointer 1237576
 }

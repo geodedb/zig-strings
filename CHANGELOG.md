@@ -77,6 +77,15 @@ Unicode 17.0.0.
   is not the CP949 mapping. For example, 한 was encoded as BC A3. Syllables
   missing from the table are now refused.
 - Windows code pages decoded byte 0x00 to U+FFFD. NUL now decodes to NUL.
+- Encoders no longer emit bytes for U+FFFD through an empty table slot. The
+  tables mark undefined slots with U+FFFD, so, for example, Shift_JIS
+  encoded U+FFFD as 81 AD, which its own strict decoder refuses. U+FFFD is
+  now refused, except by GB18030, which encodes it exactly as 84 31 A4 37.
+- A `Mode` built directly with a non-ASCII `replacement` is refused
+  (`error.InvalidReplacement`) where the byte is used, not only by
+  `Mode.replaceEncode`.
+- `legacy_encoding_errors` (`Mode`, `LegacyEncodingError`) is exported from
+  the root module.
 
 ### Known limitations
 

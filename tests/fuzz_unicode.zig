@@ -25,6 +25,7 @@ const n_mutated = 20_000;
 const default_seed: u64 = 0x5EED_1937;
 
 const corpus = [_][]const u8{
+    "a\u{FFFD}b\u{FFFD}",
     "",
     "hello, world",
     "caf\xC3\xA9", // café (NFC)

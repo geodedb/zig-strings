@@ -237,6 +237,9 @@ pub const icu = @import("icu");
 // Legacy Encodings
 // ============================================================
 
+/// Shared legacy-encoding errors and the strict/replacement `Mode`.
+pub const legacy_encoding_errors = @import("legacy_encoding_errors");
+
 /// Windows code pages (CP1250-1258, CP437, CP850)
 pub const windows_codepage = @import("windows_codepage");
 

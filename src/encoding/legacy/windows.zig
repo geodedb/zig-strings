@@ -106,7 +106,10 @@ pub const CodePage = enum {
         if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         var iter = std.unicode.Utf8Iterator{ .bytes = input, .i = 0 };
         while (iter.nextCodepoint()) |cp| {
-            if (cp < 128) {
+            if (cp == 0xFFFD) {
+                // U+FFFD marks undefined table slots; never a mapping.
+                try legacy_errors.unencodable(&result, allocator, m);
+            } else if (cp < 128) {
                 try result.append(allocator, @intCast(cp));
             } else if (self.encodeCodepoint(cp)) |byte| {
                 try result.append(allocator, byte);

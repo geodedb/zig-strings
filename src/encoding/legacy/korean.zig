@@ -129,7 +129,10 @@ fn encodeEUCKR(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors
 
         const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             // ASCII
             try result.append(allocator, @intCast(codepoint));
         } else {
@@ -220,7 +223,10 @@ fn encodeCP949(allocator: std.mem.Allocator, input: []const u8, m: legacy_errors
 
         const codepoint = std.unicode.utf8Decode(input[i..][0..len]) catch return error.InvalidUtf8;
 
-        if (codepoint < 0x80) {
+        if (codepoint == 0xFFFD) {
+            // U+FFFD marks empty table slots; it is never a mapping.
+            try legacy_errors.unencodable(&result, allocator, m);
+        } else if (codepoint < 0x80) {
             // ASCII
             try result.append(allocator, @intCast(codepoint));
         } else {

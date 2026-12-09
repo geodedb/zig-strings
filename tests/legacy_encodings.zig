@@ -371,6 +371,16 @@ test "EUC-JP decode half-width katakana" {
 }
 
 test "EUC-JP round-trip" {
+    const allocator = testing.allocator;
+    // Katakana is in the table: must encode exactly and round-trip.
+    const kana = try JapaneseEncoding.EUCJP.encode(allocator, "テスト");
+    defer allocator.free(kana);
+    try testing.expectEqualSlices(u8, &.{ 0xA5, 0xC6, 0xA5, 0xB9, 0xA5, 0xC8 }, kana);
+    const back = try JapaneseEncoding.EUCJP.decode(allocator, kana);
+    defer allocator.free(back);
+    try testing.expectEqualStrings("テスト", back);
+    // 日本 is missing from the partial JIS X 0208 table (FREYA-2037): the old
+    // test passed only because the encoder wrote '?'. Correct or refused.
     try expectRoundTripOrRefused(JapaneseEncoding.EUCJP, "日本語テスト");
 }
 
@@ -657,4 +667,35 @@ test "legacy decoders refuse undefined bytes unless replacement is requested" {
     // Encoders refuse malformed UTF-8.
     try testing.expectError(error.InvalidUtf8, ChineseEncoding.GBK.encode(allocator, "a\xC3"));
     try testing.expectError(error.InvalidUtf8, JapaneseEncoding.EUCJP.encode(allocator, "\xFF"));
+}
+
+test "U+FFFD is never encoded through an empty table slot (review !43)" {
+    const allocator = testing.allocator;
+    const r = "\u{FFFD}";
+    try testing.expectError(error.UnmappableCharacter, CodePage.CP1252.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, CodePage.CP437.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, ISO8859.Latin3.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, JapaneseEncoding.ShiftJIS.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, JapaneseEncoding.EUCJP.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, KoreanEncoding.EUCKR.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, KoreanEncoding.CP949.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, Big5Encoding.Big5.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, Big5Encoding.Big5HKSCS.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, ChineseEncoding.GB2312.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, ChineseEncoding.GBK.encode(allocator, r));
+    // GB18030 maps every scalar value, U+FFFD included (pointer 39417).
+    try expectEncodedOrRefused(ChineseEncoding.GB18030, r, &.{ 0x84, 0x31, 0xA4, 0x37 });
+    try expectRoundTripOrRefused(ChineseEncoding.GB18030, "a\u{FFFD}b");
+    // The 0x81AD Shift_JIS slot that used to come back from encoding U+FFFD
+    // is refused by the strict decoder, so the pair stays consistent.
+    try testing.expectError(error.InvalidSequence, JapaneseEncoding.ShiftJIS.decode(allocator, "\x81\xAD"));
+}
+
+test "a directly built Mode cannot write a non-ASCII replacement (review !43)" {
+    const allocator = testing.allocator;
+    const legacy_errors = strings.legacy_encoding_errors;
+    const bad: legacy_errors.Mode = .{ .replacement = 0x80 };
+    try testing.expectError(error.InvalidReplacement, ISO8859.Latin1.encodeMode(allocator, "\u{20AC}", bad));
+    try testing.expectError(error.InvalidReplacement, CodePage.CP1252.encodeMode(allocator, "\u{1F600}", bad));
+    try testing.expectError(error.InvalidReplacement, KoreanEncoding.EUCKR.encodeMode(allocator, "\u{1F600}", bad));
 }

@@ -527,6 +527,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "locale", .module = locale_mod },
         .{ .name = "icu", .module = icu_mod },
         // Legacy encodings
+        .{ .name = "legacy_encoding_errors", .module = legacy_encoding_errors_mod },
         .{ .name = "windows_codepage", .module = windows_codepage_mod },
         .{ .name = "iso8859", .module = iso8859_mod },
         .{ .name = "chinese_encoding", .module = chinese_encoding_mod },

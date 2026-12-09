@@ -48,8 +48,11 @@ pub const Mode = struct {
 };
 
 /// Called by an encoder for a character it cannot map.
+/// A replacement byte is checked here as well, so a `Mode` built directly
+/// (not via `replaceEncode`) cannot write a non-ASCII byte.
 pub fn unencodable(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, m: Mode) LegacyEncodingError!void {
     const b = m.replacement orelse return error.UnmappableCharacter;
+    if (b >= 0x80) return error.InvalidReplacement;
     try list.append(allocator, b);
 }
 
@@ -65,5 +68,12 @@ pub fn appendDecoded(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Alloc
     if (cp == 0xFFFD or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF)) return undecodable(list, allocator, m);
     var buf: [4]u8 = undefined;
     const n = std.unicode.utf8Encode(cp, &buf) catch unreachable;
+    try list.appendSlice(allocator, buf[0..n]);
+}
+
+/// Appends a code point a decoder resolved exactly (no sentinel meaning).
+pub fn appendScalar(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, cp: u21) LegacyEncodingError!void {
+    var buf: [4]u8 = undefined;
+    const n = std.unicode.utf8Encode(cp, &buf) catch return error.InvalidSequence;
     try list.appendSlice(allocator, buf[0..n]);
 }

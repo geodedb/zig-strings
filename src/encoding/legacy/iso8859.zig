@@ -102,7 +102,9 @@ pub const ISO8859 = enum {
         if (!std.unicode.utf8ValidateSlice(input)) return error.InvalidUtf8;
         var iter = std.unicode.Utf8Iterator{ .bytes = input, .i = 0 };
         while (iter.nextCodepoint()) |cp| {
-            if (self.codepointToByte(cp)) |byte| {
+            // U+FFFD marks undefined table slots; never a mapping.
+            if (cp != 0xFFFD and self.codepointToByte(cp) != null) {
+                const byte = self.codepointToByte(cp).?;
                 try result.append(allocator, byte);
             } else {
                 try legacy_errors.unencodable(&result, allocator, m);

@@ -32,7 +32,8 @@ pub const BreakOpportunity = enum {
 
 /// Finds line break opportunities in text
 /// Returns an iterator that yields (byte_position, break_type) pairs
-pub fn lineBreakIterator(text: []const u8) LineBreakIterator {
+/// Refuses malformed UTF-8 with error.InvalidUtf8.
+pub fn lineBreakIterator(text: []const u8) types.strict_utf8.Error!LineBreakIterator {
     return LineBreakIterator.init(text);
 }
 
@@ -43,7 +44,9 @@ pub const LineBreakIterator = struct {
     prev_class: ?LineBreakClass,
 
     /// Creates a new line break opportunity iterator over the given UTF-8 text.
-    pub fn init(text: []const u8) LineBreakIterator {
+    /// Refuses malformed UTF-8 with error.InvalidUtf8.
+    pub fn init(text: []const u8) types.strict_utf8.Error!LineBreakIterator {
+        try types.strict_utf8.validate(text);
         return .{
             .text = text,
             .pos = 0,
@@ -55,9 +58,9 @@ pub const LineBreakIterator = struct {
     pub fn next(self: *LineBreakIterator) ?struct { pos: usize, opportunity: BreakOpportunity } {
         if (self.pos >= self.text.len) return null;
 
-        var iter = std.unicode.Utf8Iterator{ .bytes = self.text, .i = self.pos };
+        var iter: types.strict_utf8.Iterator = .{ .bytes = self.text, .i = self.pos };
 
-        while (iter.nextCodepoint()) |cp| {
+        while (iter.next()) |cp| {
             const curr_class = getLineBreakClass(cp);
             const byte_pos = iter.i;
 
@@ -201,7 +204,7 @@ pub fn findLineBreaks(allocator: std.mem.Allocator, text: []const u8) ![]usize {
     // Heuristic: roughly 1 break opportunity per 5 bytes (word boundaries).
     try breaks.ensureTotalCapacity(allocator, if (text.len > 0) text.len / 5 + 1 else 1);
 
-    var iter = lineBreakIterator(text);
+    var iter = try lineBreakIterator(text);
     while (iter.next()) |brk| {
         if (brk.opportunity != .no_break) {
             try breaks.append(allocator, brk.pos);

@@ -109,25 +109,25 @@ test "Normalization: Empty string" {
 // ============================================================================
 
 test "Grapheme: ASCII characters" {
-    const count = strings.grapheme.count("Hello");
+    const count = try strings.grapheme.count("Hello");
     try testing.expectEqual(@as(usize, 5), count);
 }
 
 test "Grapheme: Emoji" {
     // Single emoji
-    const count = strings.grapheme.count("\xF0\x9F\x98\x80"); // 😀
+    const count = try strings.grapheme.count("\xF0\x9F\x98\x80"); // 😀
     try testing.expectEqual(@as(usize, 1), count);
 }
 
 test "Grapheme: Combining marks" {
     // e + combining acute = 1 grapheme
-    const count = strings.grapheme.count("e\xCC\x81");
+    const count = try strings.grapheme.count("e\xCC\x81");
     try testing.expectEqual(@as(usize, 1), count);
 }
 
 test "Grapheme: Flags" {
     // US flag (regional indicators U+S)
-    const count = strings.grapheme.count("\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8");
+    const count = try strings.grapheme.count("\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8");
     try testing.expectEqual(@as(usize, 1), count);
 }
 
@@ -135,23 +135,23 @@ test "Grapheme: ZWJ sequences" {
     // Family emoji with ZWJ
     // 👨‍👩‍👧 = man + ZWJ + woman + ZWJ + girl
     const family = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7";
-    const count = strings.grapheme.count(family);
+    const count = try strings.grapheme.count(family);
     try testing.expectEqual(@as(usize, 1), count);
 }
 
 test "Grapheme: Korean Hangul" {
     // 한글 = 2 syllables = 2 graphemes
-    const count = strings.grapheme.count("한글");
+    const count = try strings.grapheme.count("한글");
     try testing.expectEqual(@as(usize, 2), count);
 }
 
 test "Grapheme: Empty string" {
-    const count = strings.grapheme.count("");
+    const count = try strings.grapheme.count("");
     try testing.expectEqual(@as(usize, 0), count);
 }
 
 test "Grapheme iterator" {
-    var iter = strings.grapheme.iterator("Hello");
+    var iter = try strings.grapheme.iterator("Hello");
     var count: usize = 0;
     while (iter.next() != null) {
         count += 1;
@@ -164,7 +164,7 @@ test "Grapheme iterator" {
 // ============================================================================
 
 test "Word iterator basic" {
-    var iter = strings.word.iterator("Hello World");
+    var iter = try strings.word.iterator("Hello World");
     var count: usize = 0;
     while (iter.next() != null) {
         count += 1;
@@ -174,7 +174,7 @@ test "Word iterator basic" {
 }
 
 test "Word count" {
-    const count = strings.word.count("Hello World");
+    const count = try strings.word.count("Hello World");
     try testing.expect(count > 0);
 }
 
@@ -183,7 +183,7 @@ test "Word count" {
 // ============================================================================
 
 test "Sentence iterator basic" {
-    var iter = strings.sentence.iterator("Hello. World!");
+    var iter = try strings.sentence.iterator("Hello. World!");
     var count: usize = 0;
     while (iter.next() != null) {
         count += 1;
@@ -192,7 +192,7 @@ test "Sentence iterator basic" {
 }
 
 test "Sentence count" {
-    const count = strings.sentence.count("Hello. World! How are you?");
+    const count = try strings.sentence.count("Hello. World! How are you?");
     try testing.expect(count > 0);
 }
 

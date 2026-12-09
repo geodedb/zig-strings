@@ -64,7 +64,7 @@ test "Empty string operations" {
     try testing.expect(strings.utf8.isValid(""));
 
     // Grapheme count
-    try testing.expectEqual(@as(usize, 0), strings.grapheme.count(""));
+    try testing.expectEqual(@as(usize, 0), try strings.grapheme.count(""));
 }
 
 // ============================================================================
@@ -152,7 +152,7 @@ test "String contains: Needle longer than string" {
 test "Grapheme: Multiple combining marks" {
     // e + multiple combining marks should still be 1 grapheme
     const with_marks = "e\xCC\x81\xCC\x80"; // e + acute + grave
-    const count = strings.grapheme.count(with_marks);
+    const count = try strings.grapheme.count(with_marks);
     try testing.expectEqual(@as(usize, 1), count);
 }
 
@@ -161,7 +161,7 @@ test "Grapheme: Devanagari cluster" {
     // Note: Full UAX #29 Extended Grapheme Clusters would count this as 1,
     // but basic implementation counts individual codepoints (3)
     const hindi = "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7"; // क्ष
-    const count = strings.grapheme.count(hindi);
+    const count = try strings.grapheme.count(hindi);
     // Current implementation: 3 codepoints (basic grapheme clustering)
     // Full Unicode: should be 1 grapheme cluster
     try testing.expect(count >= 1 and count <= 3);
@@ -170,7 +170,7 @@ test "Grapheme: Devanagari cluster" {
 test "Grapheme: Zero-width joiner sequences" {
     // Single grapheme with ZWJ
     const zwj_seq = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x92\xBB"; // man + ZWJ + laptop
-    const count = strings.grapheme.count(zwj_seq);
+    const count = try strings.grapheme.count(zwj_seq);
     try testing.expectEqual(@as(usize, 1), count);
 }
 

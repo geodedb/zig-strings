@@ -97,6 +97,18 @@ pub const case = @import("case");
 /// Unicode Collation Algorithm (UTS #10)
 pub const collation = @import("collation");
 
+/// Script property (UAX #24)
+pub const scripts = @import("scripts");
+
+/// Line breaking (UAX #14)
+pub const line_break = @import("line_break");
+
+/// Bidirectional class queries and bidi-control detection
+pub const bidi = @import("bidi");
+
+/// Identifier syntax (UAX #31)
+pub const identifier = @import("identifier");
+
 // ============================================================
 // Encoding Utilities
 // ============================================================
@@ -301,8 +313,9 @@ pub fn countCodepoints(bytes: []const u8) ?usize {
 }
 
 /// Counts grapheme clusters in a UTF-8 string
-pub fn countGraphemes(bytes: []const u8) usize {
-    return grapheme.count(bytes);
+/// Returns null if `bytes` is not valid UTF-8 (strict; nothing substituted).
+pub fn countGraphemes(bytes: []const u8) ?usize {
+    return grapheme.count(bytes) catch null;
 }
 
 /// Converts UTF-8 to lowercase

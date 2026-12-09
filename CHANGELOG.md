@@ -7,6 +7,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+Strict UTF-8 everywhere (FREYA-1937). Malformed input is refused, never
+replaced and never decoded leniently. This closes a downgrade class in which
+an overlong or surrogate sequence crossed a check as something else: in
+ReleaseFast, `normalize(.nfc)` turned `C0 AF` (overlong `/`), `ED A0 80` and
+`F4 90 80 80` into a NUL byte, and `toLowerString("\xE3\x84")` read out of
+bounds. In ReleaseSafe, `normalize`, `isNormalized`, `toLowerString` and
+`equalsIgnoreCase` panicked on malformed input.
+
+### Added
+
+- `types.strict_utf8`: `decodeFirst`, `validate`, `isValid` and `Iterator`
+  implementing the Unicode Standard Table 3-7 well-formed byte sequences. They refuse
+  overlongs, surrogates, values above U+10FFFF, truncated sequences and stray
+  continuation bytes.
+- `utf8.validate`.
+- An `invalid_at: ?usize` field on the `utf8`, `utf16`, `utf32`, `grapheme`,
+  `word`, `sentence` and reverse code point iterators. A hand-built iterator
+  stops at the first malformed unit and records its offset.
+- `tests/strict_utf8.zig`, with negative tests across every text API.
+- `tests/fuzz_unicode.zig`: 20,000 random strings plus 20,000 mutations of a
+  multilingual corpus. It checks that nothing panics, that results agree with
+  the std validator oracle, that segmentation is lossless, and that UTF-16
+  and UTF-32 round trips preserve valid input or refuse malformed input. Both
+  test files run under `zig build test`.
+
+### Changed (breaking)
+
+- Iterator constructors validate their input and return
+  `error{InvalidUtf8}!Iterator`:
+  - `utf8.iterator` / `Iterator.init`;
+  - `grapheme`, `word` and `sentence`'s `iterator` / `Iterator.init`;
+  - `iterator.codepoints`, `codepointsReverse`, `graphemes`, `words` and
+    `sentences`;
+  - `line_break.lineBreakIterator` / `LineBreakIterator.init`;
+  - `String.codepoints` and `String.graphemes`.
+
+  None of them substitutes U+FFFD any more.
+- `grapheme.count`, `word.count` and `sentence.count` return
+  `error{InvalidUtf8}!usize`.
+- `countGraphemes` (in `lib.zig` and `zigstr.zig`) returns `?usize`, with
+  `null` for malformed input, matching `countCodepoints`.
+- Allocating transforms return `error.InvalidUtf8` on malformed input:
+  - `normalize`;
+  - `toLower`, `toUpper` and `toTitleString`;
+  - `stripBidiOverrides` and `detectRuns`;
+  - `detectScripts`, `findIdentifiers`, `findLineBreaks` and `getSortKey`;
+  - `reverse`, `mapFunc`, `fieldsFunc` and `splitAfterN`;
+  - `regex` `replaceFirst`, `replaceAll` and `split`;
+  - the `parallel*` functions;
+  - the `icu` shims (`fromUtf8`, `appendUtf8`, `u_strFromUTF8`,
+    `BreakIterator.create*Instance`).
+- `icu.u_countChar32` returns `error{InvalidUtf8}!usize`.
+- Predicates fail closed on malformed input:
+  - these return `false`: `isNormalized`, `equalsIgnoreCase`,
+    `collation.equals`, `isValidIdentifier`, `isScriptHomogeneous`,
+    `startsWith`/`endsWith`/`containsIgnoreCase`, `containsAny` and
+    `isLeftToRight`;
+  - these return `true`: `containsSuspiciousBidiChars`,
+    `containsBidiOverrides`, `containsRightToLeft` and `isMixedScript`;
+  - search functions return `null`;
+  - regex never matches.
+- `transcoding.utf16ToUtf8` and `utf32ToUtf8` refuse unpaired surrogates and
+  values above U+10FFFF (`InvalidUtf16` / `InvalidCodepoint`); they no longer
+  replace them with U+FFFD.
+- `TranscodeOptions.replacement` now defaults to `null`. A code point that
+  the target encoding cannot represent is refused with `InvalidEncoding`
+  unless the caller opts in. A replacement that the target itself cannot
+  encode is refused rather than silently written as `?`.
+
+### Fixed
+
+- `identifier.findIdentifiers` advanced one byte at a time, which could start
+  in the middle of a code point.
+- `transcoding.utf8ToAscii` and `utf8ToLatin1` double-freed their buffer on
+  the refusal path.
+- The generated UCD lookups (general category, grapheme break, script,
+  line break, bidi) used `@enumFromInt` on table bytes outside the enum.
+  `line_break` holds 9,567 such `255` entries, so it panicked on valid text.
+  They now fall back to the UCD default. The generator is fixed too.
+- `scripts.detectScripts` did not compile on Zig 0.16.
+- `icu.BreakIterator.isBoundary` did not compile, because it used a
+  nonexistent field.
+
+### Migration
+
+- Validate once at the boundary and use the checked bytes:
+
+  ```zig
+  var it = try strings.utf8.iterator(bytes);
+  ```
+
+  Use `catch` to choose a policy.
+- Code that relied on U+FFFD substitution must now decide explicitly, for
+  example by calling `manipulation.toValidUtf8` before iterating.
+- If you relied on `TranscodeOptions{}` writing U+FFFD or `?`, pass
+  `.{ .replacement = 0xFFFD }` (or another encodable code point) explicitly.
+- Downstream pins at the time of this release:
+  - zcap v0.1.4; policy, geode and geode-client-zig v0.1.5; forenix
+    3e4c78e; wireguard 8dbcf33; geode-benchmark-runner d0134c2. They keep
+    building on their pins.
+  - policy uses only `utf8.isValid`, `decode` and `encode`, whose
+    signatures are unchanged.
+
+### Not yet changed (tracked)
+
+- The legacy single-byte encoders (`iso8859`, `windows`) now refuse malformed
+  UTF-8, but still map unmappable code points to `?`.
+
 ## [0.1.7] - 2026-11-17
 
 ### Changed

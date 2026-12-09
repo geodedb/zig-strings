@@ -176,8 +176,9 @@ pub fn isValidUtf8(bytes: []const u8) bool {
 }
 
 /// Counts the number of grapheme clusters in a string
-pub fn countGraphemes(bytes: []const u8) usize {
-    return grapheme_mod.count(bytes);
+/// Returns null if `bytes` is not valid UTF-8 (strict; nothing substituted).
+pub fn countGraphemes(bytes: []const u8) ?usize {
+    return grapheme_mod.count(bytes) catch null;
 }
 
 /// Counts the number of code points in a UTF-8 string

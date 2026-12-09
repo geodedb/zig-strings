@@ -237,6 +237,98 @@ pub fn DecodeResult(comptime T: type) type {
     };
 }
 
+/// Strict UTF-8 (RFC 3629 / Unicode 3.9 Table 3-7) decoding shared by every
+/// module. Overlong forms (e.g. C0 AF), surrogates (ED A0 80), scalars above
+/// U+10FFFF, bytes F5..FF and truncated sequences are REFUSED with
+/// `error.InvalidUtf8`; nothing is ever replaced with U+FFFD.
+pub const strict_utf8 = struct {
+    pub const Error = error{InvalidUtf8};
+
+    pub const Decoded = struct { cp: Codepoint, len: u3 };
+
+    /// Decodes the scalar at the start of `s` (which must be non-empty).
+    pub fn decodeFirst(s: []const u8) Error!Decoded {
+        if (s.len == 0) return error.InvalidUtf8;
+        const b0 = s[0];
+        if (b0 < 0x80) return .{ .cp = b0, .len = 1 };
+        // Table 3-7: the second byte range depends on the lead byte.
+        const len: u3, var lo: u8, var hi: u8 = switch (b0) {
+            0xC2...0xDF => .{ 2, 0x80, 0xBF },
+            0xE0 => .{ 3, 0xA0, 0xBF },
+            0xE1...0xEC, 0xEE...0xEF => .{ 3, 0x80, 0xBF },
+            0xED => .{ 3, 0x80, 0x9F },
+            0xF0 => .{ 4, 0x90, 0xBF },
+            0xF1...0xF3 => .{ 4, 0x80, 0xBF },
+            0xF4 => .{ 4, 0x80, 0x8F },
+            else => return error.InvalidUtf8,
+        };
+        if (s.len < len) return error.InvalidUtf8;
+        var cp: Codepoint = switch (len) {
+            2 => b0 & 0x1F,
+            3 => b0 & 0x0F,
+            else => b0 & 0x07,
+        };
+        var i: usize = 1;
+        while (i < len) : (i += 1) {
+            const b = s[i];
+            if (b < lo or b > hi) return error.InvalidUtf8;
+            lo = 0x80;
+            hi = 0xBF;
+            cp = (cp << 6) | (b & 0x3F);
+        }
+        return .{ .cp = cp, .len = len };
+    }
+
+    /// Validates the whole slice. ASCII runs are skipped eight bytes at a time.
+    pub fn validate(s: []const u8) Error!void {
+        var i: usize = 0;
+        while (i < s.len) {
+            while (i + 8 <= s.len and std.mem.readInt(u64, s[i..][0..8], .little) & 0x8080808080808080 == 0) i += 8;
+            if (i >= s.len) break;
+            if (s[i] < 0x80) {
+                i += 1;
+                continue;
+            }
+            i += (try decodeFirst(s[i..])).len;
+        }
+    }
+
+    pub fn isValid(s: []const u8) bool {
+        validate(s) catch return false;
+        return true;
+    }
+
+    /// Forward scalar iterator over bytes that `init` has already validated.
+    /// `next` never substitutes: if the bytes were not validated (struct
+    /// literal construction) iteration stops at the first invalid sequence
+    /// and `invalid_at` records its offset.
+    pub const Iterator = struct {
+        bytes: []const u8,
+        i: usize = 0,
+        invalid_at: ?usize = null,
+
+        pub fn init(bytes: []const u8) Error!Iterator {
+            try validate(bytes);
+            return .{ .bytes = bytes };
+        }
+
+        pub fn next(it: *Iterator) ?Codepoint {
+            const d = it.nextDecoded() orelse return null;
+            return d.cp;
+        }
+
+        pub fn nextDecoded(it: *Iterator) ?Decoded {
+            if (it.i >= it.bytes.len or it.invalid_at != null) return null;
+            const d = decodeFirst(it.bytes[it.i..]) catch {
+                it.invalid_at = it.i;
+                return null;
+            };
+            it.i += d.len;
+            return d;
+        }
+    };
+};
+
 /// UTF-16 surrogate pair range constants
 pub const surrogate = struct {
     pub const high_start: u21 = 0xD800;
@@ -310,4 +402,54 @@ test "surrogate detection" {
     try testing.expect(surrogate.isLowSurrogate(0xDC00));
     try testing.expect(surrogate.isLowSurrogate(0xDFFF));
     try testing.expect(!surrogate.isLowSurrogate(0xD800));
+}
+
+test "strict_utf8 refuses every malformed class (Table 3-7)" {
+    const bad = [_][]const u8{
+        "\xC0\xAF",             "\xC1\xBF",                 "\xE0\x80\xAF",             "\xE0\x9F\xBF",     "\xF0\x80\x80\xAF", "\xF0\x8F\xBF\xBF",
+        "\xED\xA0\x80",         "\xED\xBF\xBF",             "\xED\xA0\xBD\xED\xB2\xA9", "\xF4\x90\x80\x80", "\xF5\x80\x80\x80", "\xF7\xBF\xBF\xBF",
+        "\xF8\x88\x80\x80\x80", "\xFC\x84\x80\x80\x80\x80", "\xFE",                     "\xFF",             "\x80",             "\xBF",
+        "\xC3",                 "\xE3\x84",                 "\xF0\x9F\x98",             "a\xC3",            "\xC3\x28",         "\xE2\x28\xA1",
+        "\xF0\x28\x8C\xBC",
+    };
+    for (bad) |b| {
+        try std.testing.expectError(error.InvalidUtf8, strict_utf8.validate(b));
+        try std.testing.expectError(error.InvalidUtf8, strict_utf8.Iterator.init(b));
+    }
+}
+
+test "strict_utf8 accepts boundary scalars" {
+    const good = [_]struct { s: []const u8, cp: Codepoint }{
+        .{ .s = "\x00", .cp = 0 },                    .{ .s = "\x7F", .cp = 0x7F },
+        .{ .s = "\xC2\x80", .cp = 0x80 },             .{ .s = "\xDF\xBF", .cp = 0x7FF },
+        .{ .s = "\xE0\xA0\x80", .cp = 0x800 },        .{ .s = "\xED\x9F\xBF", .cp = 0xD7FF },
+        .{ .s = "\xEE\x80\x80", .cp = 0xE000 },       .{ .s = "\xEF\xBF\xBD", .cp = 0xFFFD },
+        .{ .s = "\xEF\xBF\xBF", .cp = 0xFFFF },       .{ .s = "\xF0\x90\x80\x80", .cp = 0x10000 },
+        .{ .s = "\xF4\x8F\xBF\xBF", .cp = 0x10FFFF },
+    };
+    for (good) |g| {
+        const d = try strict_utf8.decodeFirst(g.s);
+        try std.testing.expectEqual(g.cp, d.cp);
+        try std.testing.expectEqual(g.s.len, d.len);
+    }
+}
+
+test "strict_utf8 agrees with std on every 1..4 byte prefix class (exhaustive 2-byte, sampled 3/4)" {
+    var b: [4]u8 = undefined;
+    var x: u32 = 0;
+    while (x < 0x10000) : (x += 1) {
+        b[0] = @truncate(x >> 8);
+        b[1] = @truncate(x);
+        const ours = strict_utf8.isValid(b[0..2]);
+        const theirs = std.unicode.utf8ValidateSlice(b[0..2]);
+        try std.testing.expectEqual(theirs, ours);
+    }
+    var prng = std.Random.DefaultPrng.init(0x1937);
+    const r = prng.random();
+    var n: usize = 0;
+    while (n < 200_000) : (n += 1) {
+        r.bytes(&b);
+        const l = r.intRangeAtMost(usize, 1, 4);
+        try std.testing.expectEqual(std.unicode.utf8ValidateSlice(b[0..l]), strict_utf8.isValid(b[0..l]));
+    }
 }

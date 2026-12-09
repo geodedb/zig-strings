@@ -600,11 +600,16 @@ const NormChunk = struct {
     chunk_end: usize,
     result: []u8,
     form_val: types.NormalizationForm,
+    failed: bool = false,
 
     fn run(ctx_ptr: *anyopaque, _: *tp.TaskContext) void {
         const chunk: *NormChunk = @ptrCast(@alignCast(ctx_ptr));
         const slice = chunk.input[chunk.chunk_start..chunk.chunk_end];
-        chunk.result = normalization.normalize(std.heap.page_allocator, slice, chunk.form_val) catch &.{};
+        chunk.result = normalization.normalize(std.heap.page_allocator, slice, chunk.form_val) catch blk: {
+            // Never drop a chunk silently: the join step turns this into an error.
+            chunk.failed = true;
+            break :blk &.{};
+        };
     }
 };
 
@@ -623,6 +628,9 @@ pub fn parallelNormalize(
     utf8: []const u8,
     form: types.NormalizationForm,
 ) ![]u8 {
+    // Strict: refuse malformed UTF-8 before splitting (FREYA-1937).
+    try types.strict_utf8.validate(utf8);
+
     // Sequential fallback for small inputs
     if (utf8.len < 65_536) {
         return normalization.normalize(allocator, utf8, form);
@@ -685,6 +693,14 @@ pub fn parallelNormalize(
         if (c.result.len > 0) std.heap.page_allocator.free(c.result);
     };
 
+    // A failed chunk is never dropped: free the partial results and redo the
+    // whole input sequentially, which returns the precise error (or succeeds).
+    for (chunks[0..n_chunks]) |c| if (c.failed) {
+        for (chunks[0..n_chunks]) |c2| if (c2.result.len > 0) std.heap.page_allocator.free(c2.result);
+        chunks_initialized = 0;
+        return normalization.normalize(allocator, utf8, form);
+    };
+
     // Calculate total output size and concatenate
     var total_len: usize = 0;
     for (chunks[0..n_chunks]) |c| total_len += c.result.len;
@@ -735,13 +751,19 @@ const CaseChunk = struct {
     chunk_end: usize,
     result: []u8,
     dir: CaseDirection,
+    failed: bool = false,
 
     fn run(ctx_ptr: *anyopaque, _: *tp.TaskContext) void {
         const chunk: *CaseChunk = @ptrCast(@alignCast(ctx_ptr));
         const slice = chunk.input[chunk.chunk_start..chunk.chunk_end];
-        chunk.result = switch (chunk.dir) {
-            .lower => case_mod.toLowerString(std.heap.page_allocator, slice) catch &.{},
-            .upper => case_mod.toUpperString(std.heap.page_allocator, slice) catch &.{},
+        const r = switch (chunk.dir) {
+            .lower => case_mod.toLowerString(std.heap.page_allocator, slice),
+            .upper => case_mod.toUpperString(std.heap.page_allocator, slice),
+        };
+        chunk.result = r catch blk: {
+            // Never drop a chunk silently: the join step turns this into an error.
+            chunk.failed = true;
+            break :blk &.{};
         };
     }
 };
@@ -760,6 +782,9 @@ pub fn parallelCaseConvert(
     utf8: []const u8,
     direction: CaseDirection,
 ) ![]u8 {
+    // Strict: refuse malformed UTF-8 before splitting (FREYA-1937).
+    try types.strict_utf8.validate(utf8);
+
     // Sequential fallback
     if (utf8.len < 65_536) {
         return switch (direction) {
@@ -825,6 +850,15 @@ pub fn parallelCaseConvert(
     var chunks_initialized: usize = n_chunks;
     errdefer for (chunks[0..chunks_initialized]) |*c| {
         if (c.result.len > 0) std.heap.page_allocator.free(c.result);
+    };
+
+    for (chunks[0..n_chunks]) |c| if (c.failed) {
+        for (chunks[0..n_chunks]) |c2| if (c2.result.len > 0) std.heap.page_allocator.free(c2.result);
+        chunks_initialized = 0;
+        return switch (direction) {
+            .lower => case_mod.toLowerString(allocator, utf8),
+            .upper => case_mod.toUpperString(allocator, utf8),
+        };
     };
 
     var total_len: usize = 0;

@@ -21,8 +21,11 @@ pub const StringError = types.StringError;
 
 /// Transcoding options
 pub const TranscodeOptions = struct {
-    /// Replacement character for unencodable code points
-    replacement: ?Codepoint = types.replacement_character,
+    /// Replacement character for code points the TARGET encoding cannot
+    /// represent. Default null: refuse with error.InvalidEncoding (no lossy
+    /// or best-fit fallback unless the caller opts in). Malformed UTF-8 input
+    /// is always refused with error.InvalidUtf8, regardless of this option.
+    replacement: ?Codepoint = null,
     /// Strip BOM from input
     strip_bom: bool = true,
     /// Add BOM to output
@@ -38,7 +41,7 @@ pub fn utf8ToUtf16(allocator: std.mem.Allocator, utf8: []const u8, endian: std.b
     var result = try allocator.alloc(u8, byte_len);
     errdefer allocator.free(result);
 
-    var iter = utf8_mod.iterator(utf8);
+    var iter = try utf8_mod.iterator(utf8);
     var offset: usize = 0;
 
     while (iter.next()) |cp| {
@@ -65,14 +68,8 @@ pub fn utf16ToUtf8(allocator: std.mem.Allocator, utf16_bytes: []const u8, endian
     var i: usize = 0;
 
     while (i < utf16_bytes.len) {
-        const result = utf16_mod.decodeBytes(utf16_bytes[i..], endian) catch |err| switch (err) {
-            StringError.InvalidUtf16 => {
-                utf8_len += codepoint_mod.utf8Length(types.replacement_character);
-                i += 2;
-                continue;
-            },
-            else => return err,
-        };
+        // Strict: an unpaired surrogate is refused, never replaced.
+        const result = try utf16_mod.decodeBytes(utf16_bytes[i..], endian);
         utf8_len += codepoint_mod.utf8Length(result.value);
         i += result.bytes_consumed;
     }
@@ -85,14 +82,7 @@ pub fn utf16ToUtf8(allocator: std.mem.Allocator, utf16_bytes: []const u8, endian
     var offset: usize = 0;
 
     while (i < utf16_bytes.len) {
-        const decode_result = utf16_mod.decodeBytes(utf16_bytes[i..], endian) catch {
-            var buf: [4]u8 = undefined;
-            const encoded = codepoint_mod.encodeUtf8(types.replacement_character, &buf);
-            @memcpy(result[offset..][0..encoded.len], encoded);
-            offset += encoded.len;
-            i += 2;
-            continue;
-        };
+        const decode_result = try utf16_mod.decodeBytes(utf16_bytes[i..], endian);
 
         var buf: [4]u8 = undefined;
         const encoded = codepoint_mod.encodeUtf8(decode_result.value, &buf);
@@ -112,7 +102,7 @@ pub fn utf8ToUtf32(allocator: std.mem.Allocator, utf8: []const u8, endian: std.b
     var result = try allocator.alloc(u8, byte_len);
     errdefer allocator.free(result);
 
-    var iter = utf8_mod.iterator(utf8);
+    var iter = try utf8_mod.iterator(utf8);
     var offset: usize = 0;
 
     while (iter.next()) |cp| {
@@ -134,11 +124,8 @@ pub fn utf32ToUtf8(allocator: std.mem.Allocator, utf32_bytes: []const u8, endian
     var i: usize = 0;
 
     while (i < utf32_bytes.len) {
-        const result = utf32_mod.decodeBytes(utf32_bytes[i..], endian) catch {
-            utf8_len += codepoint_mod.utf8Length(types.replacement_character);
-            i += 4;
-            continue;
-        };
+        // Strict: surrogates and values above U+10FFFF are refused.
+        const result = try utf32_mod.decodeBytes(utf32_bytes[i..], endian);
         utf8_len += codepoint_mod.utf8Length(result.value);
         i += 4;
     }
@@ -151,12 +138,7 @@ pub fn utf32ToUtf8(allocator: std.mem.Allocator, utf32_bytes: []const u8, endian
     var offset: usize = 0;
 
     while (i < utf32_bytes.len) {
-        const cp = blk: {
-            const decode_result = utf32_mod.decodeBytes(utf32_bytes[i..], endian) catch {
-                break :blk types.replacement_character;
-            };
-            break :blk decode_result.value;
-        };
+        const cp = (try utf32_mod.decodeBytes(utf32_bytes[i..], endian)).value;
 
         var buf: [4]u8 = undefined;
         const encoded = codepoint_mod.encodeUtf8(cp, &buf);
@@ -184,17 +166,17 @@ pub fn utf8ToLatin1(allocator: std.mem.Allocator, utf8: []const u8, options: Tra
     var result = try allocator.alloc(u8, cp_count);
     errdefer allocator.free(result);
 
-    var iter = utf8_mod.iterator(utf8);
+    var iter = try utf8_mod.iterator(utf8);
     var i: usize = 0;
 
     while (iter.next()) |cp| {
         if (latin1_mod.encode(cp)) |byte| {
             result[i] = byte;
         } else if (options.replacement) |replacement| {
-            result[i] = latin1_mod.encode(replacement) orelse '?';
+            // An unencodable replacement is refused, never silently '?'.
+            result[i] = latin1_mod.encode(replacement) orelse return StringError.InvalidEncoding;
         } else {
-            allocator.free(result);
-            return StringError.InvalidEncoding;
+            return StringError.InvalidEncoding; // errdefer frees `result`
         }
         i += 1;
     }
@@ -218,21 +200,18 @@ pub fn utf8ToAscii(allocator: std.mem.Allocator, utf8: []const u8, options: Tran
     var result = try allocator.alloc(u8, cp_count);
     errdefer allocator.free(result);
 
-    var iter = utf8_mod.iterator(utf8);
+    var iter = try utf8_mod.iterator(utf8);
     var i: usize = 0;
 
     while (iter.next()) |cp| {
         if (cp <= 0x7F) {
             result[i] = @truncate(cp);
         } else if (options.replacement) |replacement| {
-            if (replacement <= 0x7F) {
-                result[i] = @truncate(replacement);
-            } else {
-                result[i] = '?';
-            }
+            // An unencodable replacement is refused, never silently '?'.
+            if (replacement > 0x7F) return StringError.InvalidEncoding;
+            result[i] = @truncate(replacement);
         } else {
-            allocator.free(result);
-            return StringError.InvalidEncoding;
+            return StringError.InvalidEncoding; // errdefer frees `result`
         }
         i += 1;
     }

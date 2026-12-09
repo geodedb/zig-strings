@@ -101,12 +101,13 @@ pub fn encode(cp: Codepoint, buf: []u8) StringError!usize {
 /// Validates a UTF-8 byte sequence.
 /// Returns true if the entire sequence is valid UTF-8.
 pub fn isValid(bytes: []const u8) bool {
-    var i: usize = 0;
-    while (i < bytes.len) {
-        const result = decode(bytes[i..]) catch return false;
-        i += result.bytes_consumed;
-    }
-    return true;
+    return types.strict_utf8.isValid(bytes);
+}
+
+/// Validates a UTF-8 byte sequence, refusing malformed input with
+/// error.InvalidUtf8 (overlong, surrogate, >U+10FFFF, truncated, F5..FF).
+pub fn validate(bytes: []const u8) types.strict_utf8.Error!void {
+    return types.strict_utf8.validate(bytes);
 }
 
 /// Counts the number of code points in a valid UTF-8 string.
@@ -122,65 +123,52 @@ pub fn countCodepoints(bytes: []const u8) ?usize {
     return count;
 }
 
-/// Iterator over UTF-8 code points
+/// Iterator over UTF-8 code points.
+///
+/// Strict (FREYA-1937): `init`/`iterator` validate the whole slice and refuse
+/// malformed UTF-8 with error.InvalidUtf8. Nothing is ever replaced with
+/// U+FFFD. A hand-built struct that skips `init` stops at the first malformed
+/// sequence and records its offset in `invalid_at`.
 pub const Iterator = struct {
     bytes: []const u8,
     index: usize,
+    invalid_at: ?usize = null,
 
     /// Creates a new UTF-8 iterator over the given bytes.
-    pub fn init(bytes: []const u8) Iterator {
+    pub fn init(bytes: []const u8) types.strict_utf8.Error!Iterator {
+        try types.strict_utf8.validate(bytes);
         return .{ .bytes = bytes, .index = 0 };
     }
 
     /// Returns the next code point, or null at end of string.
-    /// Returns replacement character for invalid sequences.
     pub fn next(self: *Iterator) ?Codepoint {
-        if (self.index >= self.bytes.len) {
-            return null;
-        }
-
-        const result = decode(self.bytes[self.index..]) catch {
-            // Skip one byte on error and return replacement character
-            self.index += 1;
-            return types.replacement_character;
-        };
-
-        self.index += result.bytes_consumed;
-        return result.value;
+        const r = self.nextWithIndex() orelse return null;
+        return r.cp;
     }
 
     /// Returns the next code point along with its byte position.
     pub fn nextWithIndex(self: *Iterator) ?struct { cp: Codepoint, index: usize } {
-        if (self.index >= self.bytes.len) {
-            return null;
-        }
-
+        if (self.index >= self.bytes.len or self.invalid_at != null) return null;
         const start = self.index;
-        const result = decode(self.bytes[self.index..]) catch {
-            self.index += 1;
-            return .{ .cp = types.replacement_character, .index = start };
+        const d = types.strict_utf8.decodeFirst(self.bytes[self.index..]) catch {
+            self.invalid_at = start;
+            return null;
         };
-
-        self.index += result.bytes_consumed;
-        return .{ .cp = result.value, .index = start };
+        self.index += d.len;
+        return .{ .cp = d.cp, .index = start };
     }
 
     /// Peek at the next code point without advancing
     pub fn peek(self: *const Iterator) ?Codepoint {
-        if (self.index >= self.bytes.len) {
-            return null;
-        }
-
-        const result = decode(self.bytes[self.index..]) catch {
-            return types.replacement_character;
-        };
-
-        return result.value;
+        if (self.index >= self.bytes.len or self.invalid_at != null) return null;
+        const d = types.strict_utf8.decodeFirst(self.bytes[self.index..]) catch return null;
+        return d.cp;
     }
 
     /// Reset the iterator to the beginning
     pub fn reset(self: *Iterator) void {
         self.index = 0;
+        self.invalid_at = null;
     }
 
     /// Returns remaining bytes
@@ -189,15 +177,15 @@ pub const Iterator = struct {
     }
 };
 
-/// Creates an iterator over UTF-8 code points
-pub fn iterator(bytes: []const u8) Iterator {
+/// Creates an iterator over UTF-8 code points (refuses malformed UTF-8).
+pub fn iterator(bytes: []const u8) types.strict_utf8.Error!Iterator {
     return Iterator.init(bytes);
 }
 
 /// Converts UTF-8 to UTF-16, writing to the provided buffer.
 /// Returns the number of UTF-16 code units written.
 pub fn toUtf16(utf8_bytes: []const u8, utf16_buf: []u16) StringError!usize {
-    var utf8_iter = iterator(utf8_bytes);
+    var utf8_iter = try iterator(utf8_bytes);
     var utf16_index: usize = 0;
 
     while (utf8_iter.next()) |cp| {
@@ -220,7 +208,7 @@ pub fn toUtf16(utf8_bytes: []const u8, utf16_buf: []u16) StringError!usize {
 /// Calculates the UTF-16 length of a UTF-8 string.
 pub fn utf16Length(utf8_bytes: []const u8) ?usize {
     var len: usize = 0;
-    var iter = iterator(utf8_bytes);
+    var iter = iterator(utf8_bytes) catch return null;
     while (iter.next()) |cp| {
         len += codepoint.utf16Length(cp);
     }
@@ -308,7 +296,7 @@ test "countCodepoints" {
 test "iterator" {
     const testing = std.testing;
 
-    var iter = iterator("A\xC3\xA9\xE4\xB8\xAD"); // "Aé中"
+    var iter = try iterator("A\xC3\xA9\xE4\xB8\xAD"); // "Aé中"
     try testing.expectEqual(@as(?Codepoint, 'A'), iter.next());
     try testing.expectEqual(@as(?Codepoint, 0x00E9), iter.next());
     try testing.expectEqual(@as(?Codepoint, 0x4E2D), iter.next());

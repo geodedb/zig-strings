@@ -16,7 +16,7 @@ pub const Codepoint = types.Codepoint;
 
 /// Pads a string on the left to reach the target width (in graphemes)
 pub fn padLeft(allocator: std.mem.Allocator, str: []const u8, width: usize, pad_char: []const u8) ![]u8 {
-    const current_width = grapheme.count(str);
+    const current_width = try grapheme.count(str);
     if (current_width >= width) {
         const result = try allocator.alloc(u8, str.len);
         @memcpy(result, str);
@@ -41,7 +41,7 @@ pub fn padLeft(allocator: std.mem.Allocator, str: []const u8, width: usize, pad_
 
 /// Pads a string on the right to reach the target width (in graphemes)
 pub fn padRight(allocator: std.mem.Allocator, str: []const u8, width: usize, pad_char: []const u8) ![]u8 {
-    const current_width = grapheme.count(str);
+    const current_width = try grapheme.count(str);
     if (current_width >= width) {
         const result = try allocator.alloc(u8, str.len);
         @memcpy(result, str);
@@ -97,7 +97,7 @@ pub fn reverse(allocator: std.mem.Allocator, str: []const u8) ![]u8 {
     defer clusters.deinit(allocator);
     try clusters.ensureTotalCapacity(allocator, str.len / 4 + 1);
 
-    var iter = grapheme.iterator(str);
+    var iter = try grapheme.iterator(str);
     while (iter.next()) |cluster| {
         try clusters.append(allocator, cluster);
     }
@@ -195,7 +195,7 @@ pub fn replaceN(allocator: std.mem.Allocator, str: []const u8, old: []const u8, 
 
 /// Extracts a substring by code point indices
 pub fn substring(str: []const u8, start: usize, end: ?usize) []const u8 {
-    var iter = utf8.iterator(str);
+    var iter = utf8.iterator(str) catch return str[0..0];
     var count: usize = 0;
     var start_byte: usize = 0;
     var end_byte: usize = str.len;
@@ -268,7 +268,7 @@ pub fn mapFunc(
     errdefer result.deinit(allocator);
     try result.ensureTotalCapacity(allocator, str.len);
 
-    var iter = utf8.iterator(str);
+    var iter = try utf8.iterator(str);
     while (iter.next()) |cp| {
         const mapped = mapping(cp);
         if (mapped != 0) { // Skip if mapping returns 0 (delete)

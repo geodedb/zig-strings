@@ -69,6 +69,9 @@ pub fn countCodepoints(units: []const u32) ?usize {
 pub const Iterator = struct {
     units: []const u32,
     index: usize,
+    /// Strict (FREYA-1937): iteration stops at the first invalid unit and
+    /// records its index here; nothing is replaced with U+FFFD.
+    invalid_at: ?usize = null,
 
     /// Creates a new UTF-32 iterator over the given code units.
     pub fn init(units: []const u32) Iterator {
@@ -77,17 +80,18 @@ pub const Iterator = struct {
 
     /// Returns the next code point, or null at end.
     pub fn next(self: *Iterator) ?Codepoint {
-        if (self.index >= self.units.len) {
+        if (self.index >= self.units.len or self.invalid_at != null) {
             return null;
         }
 
         const unit = self.units[self.index];
-        self.index += 1;
 
-        // Return replacement character for invalid values
+        // Strict: stop at invalid values (never substitute U+FFFD).
         if (unit > types.max_codepoint or types.surrogate.isSurrogate(@truncate(unit))) {
-            return types.replacement_character;
+            self.invalid_at = self.index;
+            return null;
         }
+        self.index += 1;
 
         return @truncate(unit);
     }
@@ -98,10 +102,11 @@ pub const Iterator = struct {
             return null;
         }
 
+        if (self.invalid_at != null) return null;
         const unit = self.units[self.index];
 
         if (unit > types.max_codepoint or types.surrogate.isSurrogate(@truncate(unit))) {
-            return types.replacement_character;
+            return null;
         }
 
         return @truncate(unit);
@@ -110,6 +115,7 @@ pub const Iterator = struct {
     /// Reset the iterator
     pub fn reset(self: *Iterator) void {
         self.index = 0;
+        self.invalid_at = null;
     }
 };
 

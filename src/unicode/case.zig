@@ -202,10 +202,10 @@ pub fn toLowerString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
     errdefer result.deinit(allocator);
     try result.ensureTotalCapacity(allocator, utf8.len);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
+    var iter = try types.strict_utf8.Iterator.init(utf8);
     var buf: [4]u8 = undefined;
 
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         const lower = toLower(cp);
         const encoded = codepoint_mod.encodeUtf8(lower, &buf);
         try result.appendSlice(allocator, encoded);
@@ -228,10 +228,10 @@ pub fn toUpperString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
     errdefer result.deinit(allocator);
     try result.ensureTotalCapacity(allocator, utf8.len);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
+    var iter = try types.strict_utf8.Iterator.init(utf8);
     var buf: [4]u8 = undefined;
 
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         const upper = toUpper(cp);
         const encoded = codepoint_mod.encodeUtf8(upper, &buf);
         try result.appendSlice(allocator, encoded);
@@ -251,11 +251,11 @@ pub fn toTitleString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
     errdefer result.deinit(allocator);
     try result.ensureTotalCapacity(allocator, utf8.len);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
+    var iter = try types.strict_utf8.Iterator.init(utf8);
     var buf: [4]u8 = undefined;
     var at_word_start = true;
 
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         const converted = if (at_word_start and categories.isLetter(cp))
             toTitle(cp)
         else
@@ -271,14 +271,15 @@ pub fn toTitleString(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-/// Compares two strings case-insensitively
+/// Compares two strings case-insensitively. If either input is not valid
+/// UTF-8 no folding is applied and the raw bytes are compared.
 pub fn compareIgnoreCase(a: []const u8, b: []const u8) std.math.Order {
-    var iter_a = std.unicode.Utf8Iterator{ .bytes = a, .i = 0 };
-    var iter_b = std.unicode.Utf8Iterator{ .bytes = b, .i = 0 };
+    var iter_a = types.strict_utf8.Iterator.init(a) catch return std.mem.order(u8, a, b);
+    var iter_b = types.strict_utf8.Iterator.init(b) catch return std.mem.order(u8, a, b);
 
     while (true) {
-        const cp_a = iter_a.nextCodepoint();
-        const cp_b = iter_b.nextCodepoint();
+        const cp_a = iter_a.next();
+        const cp_b = iter_b.next();
 
         if (cp_a == null and cp_b == null) {
             return .eq;
@@ -296,7 +297,9 @@ pub fn compareIgnoreCase(a: []const u8, b: []const u8) std.math.Order {
 }
 
 /// Checks if two strings are equal when case-folded
+/// Fails closed: returns false if either input is not valid UTF-8.
 pub fn equalsIgnoreCase(a: []const u8, b: []const u8) bool {
+    if (!types.strict_utf8.isValid(a) or !types.strict_utf8.isValid(b)) return false;
     return compareIgnoreCase(a, b) == .eq;
 }
 

@@ -251,9 +251,14 @@ pub const Iterator = struct {
     bytes: []const u8,
     index: usize,
     state: GraphemeState,
+    /// Set if iteration stopped at a malformed sequence. Only reachable when
+    /// the struct is built by hand instead of via `init`, which validates.
+    invalid_at: ?usize = null,
 
     /// Creates a new grapheme cluster iterator over the given UTF-8 bytes.
-    pub fn init(bytes: []const u8) Iterator {
+    /// Refuses malformed UTF-8 with error.InvalidUtf8 (never substitutes).
+    pub fn init(bytes: []const u8) types.strict_utf8.Error!Iterator {
+        try types.strict_utf8.validate(bytes);
         return .{
             .bytes = bytes,
             .index = 0,
@@ -270,30 +275,26 @@ pub const Iterator = struct {
         const start = self.index;
         var prev_cp: ?Codepoint = null;
 
-        // Get first code point
-        const first_len = std.unicode.utf8ByteSequenceLength(self.bytes[self.index]) catch {
-            self.index += 1;
-            return self.bytes[start..self.index];
-        };
-        if (self.index + first_len > self.bytes.len) {
+        // Get first code point (strict: stop, never substitute or pass through)
+        const first = types.strict_utf8.decodeFirst(self.bytes[self.index..]) catch {
+            self.invalid_at = self.index;
             self.index = self.bytes.len;
-            return self.bytes[start..];
-        }
-        prev_cp = std.unicode.utf8Decode(self.bytes[self.index..][0..first_len]) catch {
-            self.index += 1;
-            return self.bytes[start..self.index];
+            return null;
         };
-        self.index += first_len;
+        prev_cp = first.cp;
+        self.index += first.len;
 
         // Initial state update
         _ = shouldBreak(null, prev_cp.?, &self.state);
 
         // Continue until we find a break
         while (self.index < self.bytes.len) {
-            const len = std.unicode.utf8ByteSequenceLength(self.bytes[self.index]) catch break;
-            if (self.index + len > self.bytes.len) break;
-
-            const cp = std.unicode.utf8Decode(self.bytes[self.index..][0..len]) catch break;
+            const d = types.strict_utf8.decodeFirst(self.bytes[self.index..]) catch {
+                // Malformed tail: end this cluster here; the next call reports it.
+                break;
+            };
+            const len: usize = d.len;
+            const cp = d.cp;
 
             if (shouldBreak(prev_cp, cp, &self.state)) {
                 break;
@@ -310,17 +311,20 @@ pub const Iterator = struct {
     pub fn reset(self: *Iterator) void {
         self.index = 0;
         self.state = .{};
+        self.invalid_at = null;
     }
 };
 
 /// Creates a grapheme cluster iterator
-pub fn iterator(bytes: []const u8) Iterator {
+/// Refuses malformed UTF-8 with error.InvalidUtf8.
+pub fn iterator(bytes: []const u8) types.strict_utf8.Error!Iterator {
     return Iterator.init(bytes);
 }
 
 /// Counts the number of grapheme clusters in a string
-pub fn count(bytes: []const u8) usize {
-    var iter = iterator(bytes);
+/// Refuses malformed UTF-8 with error.InvalidUtf8.
+pub fn count(bytes: []const u8) types.strict_utf8.Error!usize {
+    var iter = try iterator(bytes);
     var n: usize = 0;
     while (iter.next()) |_| {
         n += 1;
@@ -331,7 +335,7 @@ pub fn count(bytes: []const u8) usize {
 test "simple graphemes" {
     const testing = std.testing;
 
-    var iter = iterator("hello");
+    var iter = try iterator("hello");
     try testing.expectEqualSlices(u8, "h", iter.next().?);
     try testing.expectEqualSlices(u8, "e", iter.next().?);
     try testing.expectEqualSlices(u8, "l", iter.next().?);
@@ -348,7 +352,7 @@ test "combining marks" {
     // e + combining acute (é as two code points)
     const input = "e\xCC\x81"; // U+0065 U+0301
 
-    var iter = iterator(input);
+    var iter = try iterator(input);
     const cluster = iter.next().?;
     try testing.expectEqual(@as(usize, 3), cluster.len);
     try testing.expect(iter.next() == null);
@@ -359,7 +363,7 @@ test "combining marks" {
 test "CRLF" {
     const testing = std.testing;
 
-    var iter = iterator("a\r\nb");
+    var iter = try iterator("a\r\nb");
     try testing.expectEqualSlices(u8, "a", iter.next().?);
     try testing.expectEqualSlices(u8, "\r\n", iter.next().?); // CRLF is one grapheme
     try testing.expectEqualSlices(u8, "b", iter.next().?);
@@ -411,7 +415,7 @@ test "Indic Telugu vowel signs" {
     // క (ka) + ా (aa vowel) = కా (1 grapheme)
     const kaa = "\xe0\xb0\x95\xe0\xb0\xbe"; // కా - but this uses different vowel sign
     // Note: Telugu aa-matra may be rendered differently
-    var iter = iterator(kaa);
+    var iter = try iterator(kaa);
     const cluster = iter.next().?;
     try testing.expect(cluster.len > 0);
 }

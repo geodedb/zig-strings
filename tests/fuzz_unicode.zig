@@ -244,6 +244,26 @@ fn checkOne(gpa: std.mem.Allocator, x: []const u8) !void {
     } else {
         try testing.expectError(error.InvalidUtf8, s.normalization.toNfkcCasefold(gpa, x));
     }
+
+    // UTS #39: never panics; refuses malformed input; a string is
+    // confusable with itself; the skeleton is in NFD.
+    const sec = s.security;
+    if (valid) {
+        const sk = try sec.skeleton(gpa, x);
+        defer gpa.free(sk);
+        try testing.expect(s.normalization.isNormalized(sk, .nfd));
+        try testing.expect(try sec.areConfusable(gpa, x, x));
+        const level = try sec.restrictionLevel(x);
+        const single = try sec.isSingleScript(x);
+        try testing.expectEqual(!single, try sec.isMixedScript(x));
+        if (level == .ascii_only or level == .single_script) try testing.expect(single);
+        _ = try sec.hasMixedNumbers(x);
+    } else {
+        try testing.expectError(error.InvalidUtf8, sec.skeleton(gpa, x));
+        try testing.expectError(error.InvalidUtf8, sec.restrictionLevel(x));
+        try testing.expectError(error.InvalidUtf8, sec.isMixedScript(x));
+        try testing.expectError(error.InvalidUtf8, sec.hasMixedNumbers(x));
+    }
     inline for (.{ s.case.toLowerString, s.case.toUpperString, s.case.toTitleString }) |f| {
         if (f(gpa, x)) |out| {
             defer gpa.free(out);

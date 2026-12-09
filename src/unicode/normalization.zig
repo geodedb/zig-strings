@@ -59,10 +59,10 @@ pub fn isStarter(cp: Codepoint) bool {
 /// For NFD and NFKD, checks that no code point has a canonical (or compatibility)
 /// decomposition, and that combining marks are in canonical order (CCC monotonicity).
 pub fn isNormalized(utf8: []const u8, form: NormalizationForm) bool {
-    var iter = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
+    var iter = types.strict_utf8.Iterator.init(utf8) catch return false;
     var last_ccc: CombiningClass = 0;
 
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         const current_ccc = getCombiningClass(cp);
 
         // Check canonical ordering: combining marks must be in non-decreasing CCC order
@@ -169,10 +169,10 @@ pub fn normalize(allocator: std.mem.Allocator, utf8: []const u8, form: Normaliza
     // Normalization bomb protection: track decomposed codepoint count vs input bytes.
     var total_codepoints: usize = 0;
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
+    var iter = try types.strict_utf8.Iterator.init(utf8);
     var decomp_buf: [18]Codepoint = undefined; // Max decomposition length
 
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         const decomposed = norm_decompose.decomposeWithCompat(cp, &decomp_buf, use_compat);
 
         for (decomposed) |dcp| {

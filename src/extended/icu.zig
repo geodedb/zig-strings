@@ -134,8 +134,8 @@ pub const UnicodeString = struct {
         var self = init(allocator);
         errdefer self.deinit();
 
-        var iter = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
-        while (iter.nextCodepoint()) |cp| {
+        var iter = try types.strict_utf8.Iterator.init(utf8);
+        while (iter.next()) |cp| {
             if (cp <= 0xFFFF) {
                 try self.data.append(allocator, @intCast(cp));
             } else {
@@ -226,8 +226,8 @@ pub const UnicodeString = struct {
 
     /// Append UTF-8 string
     pub fn appendUtf8(self: *Self, utf8: []const u8) !*Self {
-        var iter = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
-        while (iter.nextCodepoint()) |cp| {
+        var iter = try types.strict_utf8.Iterator.init(utf8);
+        while (iter.next()) |cp| {
             if (cp <= 0xFFFF) {
                 try self.data.append(self.allocator, @intCast(cp));
             } else {
@@ -377,8 +377,9 @@ pub const BreakIterator = struct {
 
     /// Create character (grapheme) break iterator.
     /// Returns error.InputTooLarge if text exceeds 2 GiB (i32 max).
-    pub fn createCharacterInstance(text: []const u8) error{InputTooLarge}!Self {
+    pub fn createCharacterInstance(text: []const u8) error{ InputTooLarge, InvalidUtf8 }!Self {
         if (text.len > MAX_TEXT_LEN) return error.InputTooLarge;
+        try types.strict_utf8.validate(text);
         return .{
             .iter_type = .UBRK_CHARACTER,
             .text = text,
@@ -388,8 +389,9 @@ pub const BreakIterator = struct {
 
     /// Create word break iterator.
     /// Returns error.InputTooLarge if text exceeds 2 GiB (i32 max).
-    pub fn createWordInstance(text: []const u8) error{InputTooLarge}!Self {
+    pub fn createWordInstance(text: []const u8) error{ InputTooLarge, InvalidUtf8 }!Self {
         if (text.len > MAX_TEXT_LEN) return error.InputTooLarge;
+        try types.strict_utf8.validate(text);
         return .{
             .iter_type = .UBRK_WORD,
             .text = text,
@@ -399,8 +401,9 @@ pub const BreakIterator = struct {
 
     /// Create sentence break iterator.
     /// Returns error.InputTooLarge if text exceeds 2 GiB (i32 max).
-    pub fn createSentenceInstance(text: []const u8) error{InputTooLarge}!Self {
+    pub fn createSentenceInstance(text: []const u8) error{ InputTooLarge, InvalidUtf8 }!Self {
         if (text.len > MAX_TEXT_LEN) return error.InputTooLarge;
+        try types.strict_utf8.validate(text);
         return .{
             .iter_type = .UBRK_SENTENCE,
             .text = text,
@@ -426,7 +429,7 @@ pub const BreakIterator = struct {
 
         switch (self.iter_type) {
             .UBRK_CHARACTER => {
-                var iter = grapheme_mod.Iterator.init(self.text[self.pos..]);
+                var iter: grapheme_mod.Iterator = .{ .bytes = self.text[self.pos..], .index = 0, .state = .{} };
                 if (iter.next()) |g| {
                     self.pos += g.len;
                     return @intCast(self.pos);
@@ -434,7 +437,7 @@ pub const BreakIterator = struct {
                 return DONE;
             },
             .UBRK_WORD => {
-                var iter = word_mod.Iterator.init(self.text[self.pos..]);
+                var iter: word_mod.Iterator = .{ .bytes = self.text[self.pos..], .index = 0, .state = .{} };
                 if (iter.next()) |w| {
                     self.pos += w.len;
                     return @intCast(self.pos);
@@ -442,7 +445,7 @@ pub const BreakIterator = struct {
                 return DONE;
             },
             .UBRK_SENTENCE => {
-                var iter = sentence_mod.Iterator.init(self.text[self.pos..]);
+                var iter: sentence_mod.Iterator = .{ .bytes = self.text[self.pos..], .index = 0, .state = .{} };
                 if (iter.next()) |s| {
                     self.pos += s.len;
                     return @intCast(self.pos);
@@ -484,10 +487,13 @@ pub const BreakIterator = struct {
         if (offset == 0 or offset >= self.text.len) return true;
 
         // Check if we're at a grapheme boundary
-        var iter = grapheme_mod.Iterator{ .bytes = self.text, .offset = 0 };
+        // (This never compiled before: grapheme.Iterator has no `offset`.)
+        var iter: grapheme_mod.Iterator = .{ .bytes = self.text, .index = 0, .state = .{} };
+        var at: usize = 0;
         while (iter.next()) |g| {
-            if (g.offset == offset) return true;
-            if (g.offset > offset) return false;
+            at += g.len;
+            if (at == offset) return true;
+            if (at > offset) return false;
         }
         return false;
     }
@@ -627,8 +633,8 @@ pub fn u_strFromUTF8(
     var result: std.ArrayListUnmanaged(u16) = .empty;
     errdefer result.deinit(allocator);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = src, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = try types.strict_utf8.Iterator.init(src);
+    while (iter.next()) |cp| {
         if (cp <= 0xFFFF) {
             try result.append(allocator, @intCast(cp));
         } else {
@@ -676,11 +682,12 @@ pub fn u_strToUTF8(
     return result.toOwnedSlice(allocator);
 }
 
-/// Count codepoints in UTF-8 string
-pub fn u_countChar32(s: []const u8) usize {
+/// Count codepoints in UTF-8 string. Returns error.InvalidUtf8 for malformed
+/// input (ICU would count each ill-formed subsequence; we refuse instead).
+pub fn u_countChar32(s: []const u8) error{InvalidUtf8}!usize {
     var count: usize = 0;
-    var iter = std.unicode.Utf8Iterator{ .bytes = s, .i = 0 };
-    while (iter.nextCodepoint()) |_| {
+    var iter = try types.strict_utf8.Iterator.init(s);
+    while (iter.next()) |_| {
         count += 1;
     }
     return count;
@@ -781,6 +788,6 @@ test "u_strFromUTF8" {
 test "u_countChar32" {
     const testing = std.testing;
 
-    try testing.expectEqual(@as(usize, 5), u_countChar32("Hello"));
-    try testing.expectEqual(@as(usize, 2), u_countChar32("\xE4\xB8\x96\xE7\x95\x8C")); // 世界
+    try testing.expectEqual(@as(usize, 5), try u_countChar32("Hello"));
+    try testing.expectEqual(@as(usize, 2), try u_countChar32("\xE4\xB8\x96\xE7\x95\x8C")); // 世界
 }

@@ -112,32 +112,35 @@ pub fn linesWithOptions(bytes: []const u8, options: LineOptions) LineIterator {
 }
 
 /// Creates a code point iterator
-pub fn codepoints(bytes: []const u8) CodepointIterator {
+pub fn codepoints(bytes: []const u8) types.strict_utf8.Error!CodepointIterator {
     return CodepointIterator.init(bytes);
 }
 
 /// Creates a grapheme cluster iterator
-pub fn graphemes(bytes: []const u8) GraphemeIterator {
+pub fn graphemes(bytes: []const u8) types.strict_utf8.Error!GraphemeIterator {
     return GraphemeIterator.init(bytes);
 }
 
 /// Creates a word iterator
-pub fn words(bytes: []const u8) WordIterator {
+pub fn words(bytes: []const u8) types.strict_utf8.Error!WordIterator {
     return WordIterator.init(bytes);
 }
 
 /// Creates a sentence iterator
-pub fn sentences(bytes: []const u8) SentenceIterator {
+pub fn sentences(bytes: []const u8) types.strict_utf8.Error!SentenceIterator {
     return SentenceIterator.init(bytes);
 }
 
-/// Reverse iterator over code points
+/// Reverse iterator over code points. Strict: `init` refuses malformed UTF-8
+/// (error.InvalidUtf8); nothing is ever replaced with U+FFFD.
 pub const ReverseCodepointIterator = struct {
     bytes: []const u8,
     index: usize,
+    invalid_at: ?usize = null,
 
     /// Creates a reverse iterator starting at the end of the input.
-    pub fn init(bytes: []const u8) ReverseCodepointIterator {
+    pub fn init(bytes: []const u8) types.strict_utf8.Error!ReverseCodepointIterator {
+        try types.strict_utf8.validate(bytes);
         return .{
             .bytes = bytes,
             .index = bytes.len,
@@ -146,33 +149,38 @@ pub const ReverseCodepointIterator = struct {
 
     /// Returns the previous code point (iterating backward), or null at start.
     pub fn next(self: *ReverseCodepointIterator) ?Codepoint {
-        if (self.index == 0) {
+        if (self.index == 0 or self.invalid_at != null) {
             return null;
         }
 
-        // Find start of code point (scan back for non-continuation byte)
+        // Find start of code point (scan back at most 3 continuation bytes)
         var start = self.index - 1;
-        while (start > 0 and utf8.isContinuationByte(self.bytes[start])) {
+        while (start > 0 and self.index - start < 4 and utf8.isContinuationByte(self.bytes[start])) {
             start -= 1;
         }
 
-        const result = utf8.decode(self.bytes[start..self.index]) catch {
-            self.index -= 1;
-            return types.replacement_character;
+        const d = types.strict_utf8.decodeFirst(self.bytes[start..self.index]) catch {
+            self.invalid_at = start;
+            return null;
         };
+        if (start + d.len != self.index) {
+            self.invalid_at = start;
+            return null;
+        }
 
         self.index = start;
-        return result.value;
+        return d.cp;
     }
 
     /// Resets the iterator to the end of the input.
     pub fn reset(self: *ReverseCodepointIterator) void {
         self.index = self.bytes.len;
+        self.invalid_at = null;
     }
 };
 
 /// Creates a reverse code point iterator
-pub fn codepointsReverse(bytes: []const u8) ReverseCodepointIterator {
+pub fn codepointsReverse(bytes: []const u8) types.strict_utf8.Error!ReverseCodepointIterator {
     return ReverseCodepointIterator.init(bytes);
 }
 
@@ -283,7 +291,7 @@ test "line iterator with terminator" {
 test "reverse codepoint iterator" {
     const testing = std.testing;
 
-    var iter = codepointsReverse("ABC");
+    var iter = try codepointsReverse("ABC");
     try testing.expectEqual(@as(?Codepoint, 'C'), iter.next());
     try testing.expectEqual(@as(?Codepoint, 'B'), iter.next());
     try testing.expectEqual(@as(?Codepoint, 'A'), iter.next());
@@ -313,7 +321,7 @@ test "chunk iterator" {
 test "codepoint iterator" {
     const testing = std.testing;
 
-    var iter = codepoints("A\xC3\xA9"); // "Aé"
+    var iter = try codepoints("A\xC3\xA9"); // "Aé"
     try testing.expectEqual(@as(?Codepoint, 'A'), iter.next());
     try testing.expectEqual(@as(?Codepoint, 0x00E9), iter.next());
     try testing.expectEqual(@as(?Codepoint, null), iter.next());

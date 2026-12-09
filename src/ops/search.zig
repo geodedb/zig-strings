@@ -82,7 +82,7 @@ pub fn containsCodepoint(haystack: []const u8, cp: Codepoint) bool {
 
 /// Finds the byte index of the nth code point
 pub fn indexOfNthCodepoint(bytes: []const u8, n: usize) ?usize {
-    var iter = utf8.iterator(bytes);
+    var iter = utf8.iterator(bytes) catch return null;
     var cp_count: usize = 0;
 
     while (iter.nextWithIndex()) |result| {
@@ -100,7 +100,7 @@ pub fn indexOfNthCodepoint(bytes: []const u8, n: usize) ?usize {
 /// falling back to linear scan only for non-ASCII codepoints in the set.
 pub fn indexOfAny(haystack: []const u8, codepoints: []const Codepoint) ?usize {
     const lookup = buildCodepointLookup(codepoints);
-    var iter = utf8.iterator(haystack);
+    var iter = utf8.iterator(haystack) catch return null;
 
     while (iter.nextWithIndex()) |result| {
         if (result.cp < 128) {
@@ -277,7 +277,7 @@ pub fn lastIndexAny(haystack: []const u8, chars: []const u8) ?usize {
 
 /// Finds the first code point that satisfies the predicate
 pub fn indexFunc(haystack: []const u8, predicate: *const fn (Codepoint) bool) ?usize {
-    var iter = utf8.iterator(haystack);
+    var iter = utf8.iterator(haystack) catch return null;
     while (iter.nextWithIndex()) |result| {
         if (predicate(result.cp)) {
             return result.index;
@@ -291,7 +291,7 @@ pub fn lastIndexFunc(haystack: []const u8, predicate: *const fn (Codepoint) bool
     if (haystack.len == 0) return null;
 
     var last_match: ?usize = null;
-    var iter = utf8.iterator(haystack);
+    var iter = utf8.iterator(haystack) catch return null;
 
     while (iter.nextWithIndex()) |result| {
         if (predicate(result.cp)) {
@@ -307,7 +307,7 @@ pub fn lastIndexFunc(haystack: []const u8, predicate: *const fn (Codepoint) bool
 /// falling back to linear scan only for non-ASCII codepoints in the set.
 pub fn indexOfAnyCodepoint(haystack: []const u8, chars: []const Codepoint) ?usize {
     const lookup = buildCodepointLookup(chars);
-    var iter = utf8.iterator(haystack);
+    var iter = utf8.iterator(haystack) catch return null;
     while (iter.nextWithIndex()) |result| {
         if (result.cp < 128) {
             // ASCII fast-path: O(1) lookup
@@ -334,7 +334,7 @@ pub fn lastIndexOfAnyCodepoint(haystack: []const u8, chars: []const Codepoint) ?
 
     const lookup = buildCodepointLookup(chars);
     var last_match: ?usize = null;
-    var iter = utf8.iterator(haystack);
+    var iter = utf8.iterator(haystack) catch return null;
 
     while (iter.nextWithIndex()) |result| {
         if (result.cp < 128) {

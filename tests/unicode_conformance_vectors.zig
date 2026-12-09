@@ -1055,7 +1055,7 @@ test "UAX #29 GraphemeBreakTest.txt: cluster count" {
             return error.TestSetupFailed;
         };
 
-        const actual_count = strings.grapheme.count(input);
+        const actual_count = try strings.grapheme.count(input);
 
         if (actual_count != vec.expected_clusters) {
             std.debug.print("\nGRAPHEME COUNT MISMATCH: {s}\n", .{vec.desc});
@@ -1081,7 +1081,7 @@ test "UAX #29 GraphemeBreakTest.txt: cluster boundaries via iterator" {
             return error.TestSetupFailed;
         };
 
-        var iter = strings.grapheme.iterator(input);
+        var iter = try strings.grapheme.iterator(input);
         var cluster_idx: usize = 0;
 
         while (iter.next()) |cluster| {

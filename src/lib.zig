@@ -313,8 +313,9 @@ pub fn countCodepoints(bytes: []const u8) ?usize {
 }
 
 /// Counts grapheme clusters in a UTF-8 string
-pub fn countGraphemes(bytes: []const u8) usize {
-    return grapheme.count(bytes);
+/// Returns null if `bytes` is not valid UTF-8 (strict; nothing substituted).
+pub fn countGraphemes(bytes: []const u8) ?usize {
+    return grapheme.count(bytes) catch null;
 }
 
 /// Converts UTF-8 to lowercase

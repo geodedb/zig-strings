@@ -188,13 +188,15 @@ pub const String = struct {
     // Iteration
     // ============================================================
 
-    /// Returns an iterator over code points
-    pub fn codepoints(self: String) utf8.Iterator {
+    /// Returns an iterator over code points (error.InvalidUtf8 if the
+    /// contents are not valid UTF-8; nothing is substituted).
+    pub fn codepoints(self: String) error{InvalidUtf8}!utf8.Iterator {
         return utf8.iterator(self.bytes());
     }
 
-    /// Returns an iterator over grapheme clusters
-    pub fn graphemes(self: String) grapheme_mod.Iterator {
+    /// Returns an iterator over grapheme clusters (error.InvalidUtf8 if the
+    /// contents are not valid UTF-8).
+    pub fn graphemes(self: String) error{InvalidUtf8}!grapheme_mod.Iterator {
         return grapheme_mod.iterator(self.bytes());
     }
 
@@ -402,7 +404,7 @@ pub const String = struct {
         var result = try self.allocator.alloc(u8, utf16_len * 2);
         errdefer self.allocator.free(result);
 
-        var iter = utf8.iterator(data);
+        var iter = try utf8.iterator(data);
         var offset: usize = 0;
 
         while (iter.next()) |cp| {

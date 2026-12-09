@@ -127,7 +127,7 @@ test "Unicode: Grapheme cluster iteration" {
 
     // Text with combining characters
     const text = "e\xCC\x81"; // e + combining acute = é
-    var iter = strings.grapheme.iterator(text);
+    var iter = try strings.grapheme.iterator(text);
 
     const cluster = iter.next();
     try testing.expect(cluster != null);
@@ -138,7 +138,7 @@ test "Unicode: Grapheme cluster iteration" {
 test "Unicode: Word iteration" {
     const testing = std.testing;
 
-    var iter = strings.word.iterator("Hello, World!");
+    var iter = try strings.word.iterator("Hello, World!");
 
     // Collect words (filtering out spaces/punctuation)
     var words: std.ArrayList([]const u8) = .empty;
@@ -218,7 +218,7 @@ test "Iterators: Code point processing" {
     const testing = std.testing;
 
     const text = "A\xC3\xA9\xE4\xB8\xAD\xF0\x9F\x98\x80"; // "Aé中😀"
-    var iter = strings.utf8.iterator(text);
+    var iter = try strings.utf8.iterator(text);
 
     try testing.expectEqual(@as(?strings.Codepoint, 'A'), iter.next());
     try testing.expectEqual(@as(?strings.Codepoint, 0x00E9), iter.next()); // é
@@ -330,17 +330,17 @@ test "T3: Grapheme count" {
     const testing = std.testing;
 
     // e + combining acute = 1 grapheme
-    try testing.expectEqual(@as(usize, 1), strings.grapheme.count("e\xCC\x81"));
+    try testing.expectEqual(@as(usize, 1), try strings.grapheme.count("e\xCC\x81"));
 
     // US flag emoji (regional indicators) = 1 grapheme
-    try testing.expectEqual(@as(usize, 1), strings.grapheme.count("\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8"));
+    try testing.expectEqual(@as(usize, 1), try strings.grapheme.count("\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8"));
 
     // Family emoji with ZWJ = 1 grapheme (👨‍👩‍👧)
     // Note: This is a complex ZWJ sequence
-    try testing.expectEqual(@as(usize, 1), strings.grapheme.count("\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7"));
+    try testing.expectEqual(@as(usize, 1), try strings.grapheme.count("\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7"));
 
     // Simple ASCII = 5 graphemes
-    try testing.expectEqual(@as(usize, 5), strings.grapheme.count("hello"));
+    try testing.expectEqual(@as(usize, 5), try strings.grapheme.count("hello"));
 }
 
 test "T4: NFC normalization" {

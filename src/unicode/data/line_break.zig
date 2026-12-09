@@ -1610,5 +1610,6 @@ pub fn getLineBreakClass(cp: Codepoint) LineBreakClass {
     const offset = @as(usize, cp & 0xFF);
     const stage2_idx = lb_stage1[block] + offset;
     if (stage2_idx >= lb_stage2.len) return .XX;
-    return @enumFromInt(lb_stage2[stage2_idx]);
+    // Never panic on an out-of-enum table value (fail to the UCD default).
+    return std.enums.fromInt(LineBreakClass, lb_stage2[stage2_idx]) orelse .XX;
 }

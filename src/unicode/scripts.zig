@@ -35,8 +35,8 @@ pub fn detectScripts(allocator: std.mem.Allocator, text: []const u8) ![]Script {
     var scripts: std.AutoHashMapUnmanaged(Script, void) = .empty;
     defer scripts.deinit(allocator);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = try types.strict_utf8.Iterator.init(text);
+    while (iter.next()) |cp| {
         const script = getScript(cp);
         if (script != .Common and script != .Inherited and script != .Unknown) {
             try scripts.put(allocator, script, {});
@@ -57,8 +57,8 @@ pub fn detectScripts(allocator: std.mem.Allocator, text: []const u8) ![]Script {
 pub fn getPrimaryScript(text: []const u8) ?Script {
     var counts: [256]u32 = [_]u32{0} ** 256;
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return null;
+    while (iter.next()) |cp| {
         const script = getScript(cp);
         if (script != .Common and script != .Inherited and script != .Unknown) {
             counts[@intFromEnum(script)] += 1;
@@ -82,8 +82,8 @@ pub fn getPrimaryScript(text: []const u8) ?Script {
 pub fn isMixedScript(text: []const u8) bool {
     var first_script: ?Script = null;
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = types.strict_utf8.Iterator.init(text) catch return true;
+    while (iter.next()) |cp| {
         const script = getScript(cp);
         // Skip Common and Inherited - they can appear in any script
         if (script == .Common or script == .Inherited or script == .Unknown) {

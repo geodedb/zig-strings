@@ -100,6 +100,9 @@ pub fn countCodepoints(units: []const u16) ?usize {
 pub const Iterator = struct {
     units: []const u16,
     index: usize,
+    /// Strict (FREYA-1937): iteration stops at the first invalid unit and
+    /// records its index here; nothing is replaced with U+FFFD.
+    invalid_at: ?usize = null,
 
     /// Creates a new UTF-16 iterator over the given code units.
     pub fn init(units: []const u16) Iterator {
@@ -108,13 +111,13 @@ pub const Iterator = struct {
 
     /// Returns the next code point, or null at end of string.
     pub fn next(self: *Iterator) ?Codepoint {
-        if (self.index >= self.units.len) {
+        if (self.index >= self.units.len or self.invalid_at != null) {
             return null;
         }
 
         const result = decode(self.units[self.index..]) catch {
-            self.index += 1;
-            return types.replacement_character;
+            self.invalid_at = self.index;
+            return null;
         };
 
         self.index += result.bytes_consumed;
@@ -127,9 +130,8 @@ pub const Iterator = struct {
             return null;
         }
 
-        const result = decode(self.units[self.index..]) catch {
-            return types.replacement_character;
-        };
+        if (self.invalid_at != null) return null;
+        const result = decode(self.units[self.index..]) catch return null;
 
         return result.value;
     }
@@ -137,6 +139,7 @@ pub const Iterator = struct {
     /// Reset the iterator
     pub fn reset(self: *Iterator) void {
         self.index = 0;
+        self.invalid_at = null;
     }
 };
 

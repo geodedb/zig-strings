@@ -196,15 +196,16 @@ fn compareElements(a: CollationElement, b: CollationElement, strength: Strength)
     return .eq;
 }
 
-/// Compares two UTF-8 strings using Unicode collation
+/// Compares two UTF-8 strings using Unicode collation. If either input is
+/// not valid UTF-8 the raw bytes are compared (no collation weights).
 pub fn compare(a: []const u8, b: []const u8, options: CollationOptions) std.math.Order {
-    var iter_a = std.unicode.Utf8Iterator{ .bytes = a, .i = 0 };
-    var iter_b = std.unicode.Utf8Iterator{ .bytes = b, .i = 0 };
+    var iter_a = types.strict_utf8.Iterator.init(a) catch return std.mem.order(u8, a, b);
+    var iter_b = types.strict_utf8.Iterator.init(b) catch return std.mem.order(u8, a, b);
 
     // Collect collation elements
     while (true) {
-        const cp_a = iter_a.nextCodepoint();
-        const cp_b = iter_b.nextCodepoint();
+        const cp_a = iter_a.next();
+        const cp_b = iter_b.next();
 
         if (cp_a == null and cp_b == null) {
             return .eq;
@@ -222,7 +223,9 @@ pub fn compare(a: []const u8, b: []const u8, options: CollationOptions) std.math
 }
 
 /// Checks if two strings are equal under collation rules
+/// Fails closed: returns false if either input is not valid UTF-8.
 pub fn equals(a: []const u8, b: []const u8, options: CollationOptions) bool {
+    if (!types.strict_utf8.isValid(a) or !types.strict_utf8.isValid(b)) return false;
     return compare(a, b, options) == .eq;
 }
 
@@ -245,8 +248,8 @@ pub fn getSortKey(allocator: std.mem.Allocator, str: []const u8, options: Collat
     defer tertiary_weights.deinit(allocator);
     if (need_tertiary) try tertiary_weights.ensureTotalCapacity(allocator, str.len);
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = str, .i = 0 };
-    while (iter.nextCodepoint()) |cp| {
+    var iter = try types.strict_utf8.Iterator.init(str);
+    while (iter.next()) |cp| {
         const elem = getCollationElement(cp);
         if (elem.primary != 0) {
             try primary_weights.append(allocator, @truncate(elem.primary >> 8));

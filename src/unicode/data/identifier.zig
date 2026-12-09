@@ -1274,14 +1274,14 @@ pub fn isXidContinue(cp: Codepoint) bool {
 pub fn isValidIdentifier(text: []const u8) bool {
     if (text.len == 0) return false;
 
-    var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
+    var iter = types.strict_utf8.Iterator.init(text) catch return false;
 
     // First character must be XID_Start
-    const first = iter.nextCodepoint() orelse return false;
+    const first = iter.next() orelse return false;
     if (!isXidStart(first)) return false;
 
     // Remaining characters must be XID_Continue
-    while (iter.nextCodepoint()) |cp| {
+    while (iter.next()) |cp| {
         if (!isXidContinue(cp)) return false;
     }
 

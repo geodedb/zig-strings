@@ -278,9 +278,14 @@ pub const Iterator = struct {
     bytes: []const u8,
     index: usize,
     state: WordState,
+    /// Set if iteration stopped at a malformed sequence. Only reachable when
+    /// the struct is built by hand instead of via `init`, which validates.
+    invalid_at: ?usize = null,
 
     /// Creates a new word boundary iterator over the given UTF-8 bytes.
-    pub fn init(bytes: []const u8) Iterator {
+    /// Refuses malformed UTF-8 with error.InvalidUtf8 (never substitutes).
+    pub fn init(bytes: []const u8) types.strict_utf8.Error!Iterator {
+        try types.strict_utf8.validate(bytes);
         return .{
             .bytes = bytes,
             .index = 0,
@@ -297,30 +302,26 @@ pub const Iterator = struct {
         const start = self.index;
         var prev_cp: ?Codepoint = null;
 
-        // Get first code point
-        const first_len = std.unicode.utf8ByteSequenceLength(self.bytes[self.index]) catch {
-            self.index += 1;
-            return self.bytes[start..self.index];
-        };
-        if (self.index + first_len > self.bytes.len) {
+        // Get first code point (strict: stop, never substitute or pass through)
+        const first = types.strict_utf8.decodeFirst(self.bytes[self.index..]) catch {
+            self.invalid_at = self.index;
             self.index = self.bytes.len;
-            return self.bytes[start..];
-        }
-        prev_cp = std.unicode.utf8Decode(self.bytes[self.index..][0..first_len]) catch {
-            self.index += 1;
-            return self.bytes[start..self.index];
+            return null;
         };
-        self.index += first_len;
+        prev_cp = first.cp;
+        self.index += first.len;
 
         // Initial state update
         _ = shouldBreak(null, prev_cp.?, &self.state);
 
         // Continue until we find a break
         while (self.index < self.bytes.len) {
-            const len = std.unicode.utf8ByteSequenceLength(self.bytes[self.index]) catch break;
-            if (self.index + len > self.bytes.len) break;
-
-            const cp = std.unicode.utf8Decode(self.bytes[self.index..][0..len]) catch break;
+            const d = types.strict_utf8.decodeFirst(self.bytes[self.index..]) catch {
+                // Malformed tail: end this cluster here; the next call reports it.
+                break;
+            };
+            const len: usize = d.len;
+            const cp = d.cp;
 
             if (shouldBreak(prev_cp, cp, &self.state)) {
                 break;
@@ -337,17 +338,20 @@ pub const Iterator = struct {
     pub fn reset(self: *Iterator) void {
         self.index = 0;
         self.state = .{};
+        self.invalid_at = null;
     }
 };
 
 /// Creates a word iterator
-pub fn iterator(bytes: []const u8) Iterator {
+/// Refuses malformed UTF-8 with error.InvalidUtf8.
+pub fn iterator(bytes: []const u8) types.strict_utf8.Error!Iterator {
     return Iterator.init(bytes);
 }
 
 /// Counts the number of words in a string
-pub fn count(bytes: []const u8) usize {
-    var iter = iterator(bytes);
+/// Refuses malformed UTF-8 with error.InvalidUtf8.
+pub fn count(bytes: []const u8) types.strict_utf8.Error!usize {
+    var iter = try iterator(bytes);
     var n: usize = 0;
     while (iter.next()) |_| {
         n += 1;
@@ -368,7 +372,7 @@ test "word break properties" {
 test "simple words" {
     const testing = std.testing;
 
-    var iter = iterator("hello world");
+    var iter = try iterator("hello world");
     try testing.expectEqualSlices(u8, "hello", iter.next().?);
     try testing.expectEqualSlices(u8, " ", iter.next().?);
     try testing.expectEqualSlices(u8, "world", iter.next().?);
@@ -378,7 +382,7 @@ test "simple words" {
 test "numbers in words" {
     const testing = std.testing;
 
-    var iter = iterator("test123");
+    var iter = try iterator("test123");
     try testing.expectEqualSlices(u8, "test123", iter.next().?);
     try testing.expect(iter.next() == null);
 }

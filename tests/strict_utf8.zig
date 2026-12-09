@@ -104,3 +104,82 @@ test "RED FREYA-1937: predicates fail closed on malformed UTF-8" {
         try testing.expectEqual(@as(?usize, null), s.countCodepoints(b));
     }
 }
+
+test "FREYA-1937: iterators refuse malformed UTF-8 instead of substituting U+FFFD" {
+    for (bad_corpus) |b| {
+        try testing.expectError(error.InvalidUtf8, s.utf8.iterator(b));
+        try testing.expectError(error.InvalidUtf8, s.utf8.validate(b));
+        try testing.expectError(error.InvalidUtf8, s.grapheme.iterator(b));
+        try testing.expectError(error.InvalidUtf8, s.grapheme.count(b));
+        try testing.expectError(error.InvalidUtf8, s.word.iterator(b));
+        try testing.expectError(error.InvalidUtf8, s.sentence.iterator(b));
+        try testing.expectError(error.InvalidUtf8, s.line_break.lineBreakIterator(b));
+        try testing.expectError(error.InvalidUtf8, s.iterator.codepoints(b));
+        try testing.expectError(error.InvalidUtf8, s.iterator.codepointsReverse(b));
+        try testing.expectError(error.InvalidUtf8, s.iterator.graphemes(b));
+        try testing.expectError(error.InvalidUtf8, s.icu.BreakIterator.createCharacterInstance(b));
+        try testing.expectEqual(@as(?usize, null), s.countGraphemes(b));
+    }
+}
+
+test "FREYA-1937: a hand-built iterator stops at the malformed byte, never substitutes" {
+    var it: s.utf8.Iterator = .{ .bytes = "ab\xC0\xAFcd", .index = 0 };
+    try testing.expectEqual(@as(?s.Codepoint, 'a'), it.next());
+    try testing.expectEqual(@as(?s.Codepoint, 'b'), it.next());
+    try testing.expectEqual(@as(?s.Codepoint, null), it.next());
+    try testing.expectEqual(@as(?usize, 2), it.invalid_at);
+    try testing.expectEqual(@as(?s.Codepoint, null), it.next());
+
+    var g: s.grapheme.Iterator = .{ .bytes = "x\xED\xA0\x80", .index = 0, .state = .{} };
+    try testing.expectEqualSlices(u8, "x", g.next().?);
+    try testing.expectEqual(@as(?[]const u8, null), g.next());
+    try testing.expectEqual(@as(?usize, 1), g.invalid_at);
+}
+
+test "FREYA-1937: UTF-16/UTF-32 input is refused, not replaced" {
+    const a = testing.allocator;
+    // Unpaired high surrogate D800 then 'A' (UTF-16LE).
+    try testing.expectError(error.InvalidUtf16, s.transcoding.utf16ToUtf8(a, "\x00\xD8\x41\x00", .little));
+    // U+110000 and U+D800 in UTF-32BE.
+    try testing.expectError(error.InvalidCodepoint, s.transcoding.utf32ToUtf8(a, "\x00\x11\x00\x00", .big));
+    try testing.expectError(error.InvalidCodepoint, s.transcoding.utf32ToUtf8(a, "\x00\x00\xD8\x00", .big));
+    var it16 = s.utf16.iterator(&[_]u16{ 'A', 0xDC00, 'B' });
+    try testing.expectEqual(@as(?s.Codepoint, 'A'), it16.next());
+    try testing.expectEqual(@as(?s.Codepoint, null), it16.next());
+    try testing.expectEqual(@as(?usize, 1), it16.invalid_at);
+    var it32 = s.utf32.iterator(&[_]u32{ 'A', 0x110000, 'B' });
+    try testing.expectEqual(@as(?s.Codepoint, 'A'), it32.next());
+    try testing.expectEqual(@as(?s.Codepoint, null), it32.next());
+    try testing.expectEqual(@as(?usize, 1), it32.invalid_at);
+}
+
+test "FREYA-1937: no lossy target-encoding fallback unless the caller opts in" {
+    const a = testing.allocator;
+    // U+00E9 is not ASCII: default options refuse instead of writing '?' or U+FFFD.
+    try testing.expectError(error.InvalidEncoding, s.transcoding.utf8ToAscii(a, "caf\xC3\xA9", .{}));
+    try testing.expectError(error.InvalidEncoding, s.transcoding.utf8ToLatin1(a, "\xE6\x97\xA5", .{}));
+    // Explicit opt-in still works.
+    const out = try s.transcoding.utf8ToAscii(a, "caf\xC3\xA9", .{ .replacement = '?' });
+    defer a.free(out);
+    try testing.expectEqualSlices(u8, "caf?", out);
+}
+
+test "FREYA-1937: regex never matches inside malformed input" {
+    var re = try s.regex.Regex.compile(testing.allocator, "a");
+    defer re.deinit();
+    for (bad_corpus) |b| {
+        try testing.expect(re.find(b) == null);
+        try testing.expect(!re.isMatch(b));
+        try testing.expectError(error.InvalidUtf8, re.replaceAll(testing.allocator, b, "x"));
+    }
+}
+
+test "FREYA-1937: ReleaseFast overlong-to-NUL regression (C0 AF / C0 80 never become '/' or NUL)" {
+    const evil = [_][]const u8{ "\xC0\xAF", "\xC0\x80", "\xE0\x80\xAF", "\xF0\x80\x80\xAF", "\xC1\x9C" };
+    for (evil) |e| {
+        inline for (.{ .nfc, .nfd, .nfkc, .nfkd }) |form| {
+            try testing.expectError(error.InvalidUtf8, s.normalization.normalize(testing.allocator, e, form));
+        }
+        try testing.expectError(error.InvalidUtf8, s.case.toLowerString(testing.allocator, e));
+    }
+}

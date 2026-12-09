@@ -22,6 +22,7 @@ pub const GraphemeBreak = enum(u8) {
     Extended_Pictographic = 14,
 };
 
+const std = @import("std");
 const Codepoint = u21;
 
 /// Stage 1 index table (4352 blocks)
@@ -1136,5 +1137,6 @@ pub fn getGraphemeBreakProperty(cp: Codepoint) GraphemeBreak {
     const offset = @as(usize, cp & 0xFF);
     const stage2_idx = gb_stage1[block] + offset;
     if (stage2_idx >= gb_stage2.len) return .Other;
-    return @enumFromInt(gb_stage2[stage2_idx]);
+    // Never panic on an out-of-enum table value (fail to the UCD default).
+    return std.enums.fromInt(GraphemeBreak, gb_stage2[stage2_idx]) orelse .Other;
 }

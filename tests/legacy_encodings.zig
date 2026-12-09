@@ -248,32 +248,15 @@ test "ISO-8859-15 (Latin-9 with Euro) decode" {
 
 test "GB2312 decode basic" {
     const allocator = testing.allocator;
-
-    // ASCII passthrough
-    const ascii_bytes = [_]u8{ 'H', 'e', 'l', 'l', 'o' };
-    const ascii_result = try ChineseEncoding.GB2312.decode(allocator, &ascii_bytes);
+    const ascii_result = try ChineseEncoding.GB2312.decode(allocator, "Hello");
     defer allocator.free(ascii_result);
     try testing.expectEqualStrings("Hello", ascii_result);
-
-    // Chinese characters "你好" in GB2312
-    // 你 = 0xC4E3 (row 36, col 35), 好 = 0xBAC3 (row 26, col 35)
-    // Note: Requires complete character mapping table
-    const chinese_bytes = [_]u8{ 0xC4, 0xE3, 0xBA, 0xC3 };
-    const chinese_result = try ChineseEncoding.GB2312.decode(allocator, &chinese_bytes);
-    defer allocator.free(chinese_result);
-    // Verify output is valid UTF-8 (may be replacement chars if unmapped)
-    try testing.expect(chinese_result.len > 0);
+    // 你 = 0xC4E3, 好 = 0xBAC3: decoded exactly, or refused (partial table).
+    try expectDecodedOrRefused(ChineseEncoding.GB2312, &.{ 0xC4, 0xE3, 0xBA, 0xC3 }, "你好");
 }
 
 test "GB2312 encode basic" {
-    const allocator = testing.allocator;
-
-    // Note: Encoding requires reverse lookup table
-    // Current implementation may return placeholder for unmapped chars
-    const result = try ChineseEncoding.GB2312.encode(allocator, "你好");
-    defer allocator.free(result);
-    // Verify output is non-empty
-    try testing.expect(result.len > 0);
+    try expectEncodedOrRefused(ChineseEncoding.GB2312, "你好", &.{ 0xC4, 0xE3, 0xBA, 0xC3 });
 }
 
 test "GBK decode extended characters" {
@@ -304,17 +287,15 @@ test "GB18030 decode 4-byte sequences" {
 }
 
 test "GB18030 round-trip" {
-    const allocator = testing.allocator;
-
-    // Note: Full round-trip requires complete character tables
-    // Test that encode/decode cycle completes without error
-    const original = "中文测试";
-    const encoded = try ChineseEncoding.GB18030.encode(allocator, original);
-    defer allocator.free(encoded);
-    const decoded = try ChineseEncoding.GB18030.decode(allocator, encoded);
-    defer allocator.free(decoded);
-    // Verify round-trip produces non-empty output
-    try testing.expect(decoded.len > 0);
+    try expectRoundTripOrRefused(ChineseEncoding.GB18030, "中文测试");
+    // Four-byte forms are exact (WHATWG Encoding Standard ranges index).
+    try expectEncodedOrRefused(ChineseEncoding.GB18030, "\u{A5}", &.{ 0x81, 0x30, 0x84, 0x36 });
+    try expectEncodedOrRefused(ChineseEncoding.GB18030, "\u{1F600}", &.{ 0x94, 0x39, 0xFC, 0x36 });
+    try expectEncodedOrRefused(ChineseEncoding.GB18030, "\u{10FFFF}", &.{ 0xE3, 0x32, 0x9A, 0x35 });
+    try expectEncodedOrRefused(ChineseEncoding.GB18030, "\u{E7C7}", &.{ 0x81, 0x35, 0xF4, 0x37 });
+    try expectDecodedOrRefused(ChineseEncoding.GB18030, &.{ 0x81, 0x30, 0x84, 0x36 }, "\u{A5}");
+    try expectDecodedOrRefused(ChineseEncoding.GB18030, &.{ 0x94, 0x39, 0xFC, 0x36 }, "\u{1F600}");
+    try expectRoundTripOrRefused(ChineseEncoding.GB18030, "\u{A5}\u{A9}\u{1F600}\u{10FFFF}\u{E7C7}");
 }
 
 // ============================================================================
@@ -391,15 +372,16 @@ test "EUC-JP decode half-width katakana" {
 
 test "EUC-JP round-trip" {
     const allocator = testing.allocator;
-
-    // Note: Full round-trip requires complete JIS X 0208 tables
-    const original = "日本語テスト";
-    const encoded = try JapaneseEncoding.EUCJP.encode(allocator, original);
-    defer allocator.free(encoded);
-    const decoded = try JapaneseEncoding.EUCJP.decode(allocator, encoded);
-    defer allocator.free(decoded);
-    // Verify round-trip produces non-empty output
-    try testing.expect(decoded.len > 0);
+    // Katakana is in the table: must encode exactly and round-trip.
+    const kana = try JapaneseEncoding.EUCJP.encode(allocator, "テスト");
+    defer allocator.free(kana);
+    try testing.expectEqualSlices(u8, &.{ 0xA5, 0xC6, 0xA5, 0xB9, 0xA5, 0xC8 }, kana);
+    const back = try JapaneseEncoding.EUCJP.decode(allocator, kana);
+    defer allocator.free(back);
+    try testing.expectEqualStrings("テスト", back);
+    // 日本 is missing from the partial JIS X 0208 table (FREYA-2037): the old
+    // test passed only because the encoder wrote '?'. Correct or refused.
+    try expectRoundTripOrRefused(JapaneseEncoding.EUCJP, "日本語テスト");
 }
 
 // ============================================================================
@@ -416,25 +398,12 @@ test "EUC-KR decode ASCII" {
 }
 
 test "EUC-KR decode Hangul" {
-    const allocator = testing.allocator;
-
-    // Korean "한글" in EUC-KR
-    // Note: Requires complete KS X 1001 character tables
-    const hangul_bytes = [_]u8{ 0xC7, 0xD1, 0xB1, 0xDB };
-    const result = try KoreanEncoding.EUCKR.decode(allocator, &hangul_bytes);
-    defer allocator.free(result);
-    // Verify output is valid UTF-8 (may be replacement chars if unmapped)
-    try testing.expect(result.len > 0);
+    // 한 = 0xC7D1, 글 = 0xB1DB
+    try expectDecodedOrRefused(KoreanEncoding.EUCKR, &.{ 0xC7, 0xD1, 0xB1, 0xDB }, "한글");
 }
 
 test "EUC-KR encode" {
-    const allocator = testing.allocator;
-
-    // Note: Requires reverse lookup tables for Hangul
-    const result = try KoreanEncoding.EUCKR.encode(allocator, "한글");
-    defer allocator.free(result);
-    // Verify output is non-empty
-    try testing.expect(result.len > 0);
+    try expectEncodedOrRefused(KoreanEncoding.EUCKR, "한글", &.{ 0xC7, 0xD1, 0xB1, 0xDB });
 }
 
 test "CP949 decode extended Hangul" {
@@ -453,16 +422,7 @@ test "CP949 decode extended Hangul" {
 }
 
 test "EUC-KR round-trip" {
-    const allocator = testing.allocator;
-
-    // Note: Full round-trip requires complete KS X 1001 tables
-    const original = "안녕하세요";
-    const encoded = try KoreanEncoding.EUCKR.encode(allocator, original);
-    defer allocator.free(encoded);
-    const decoded = try KoreanEncoding.EUCKR.decode(allocator, encoded);
-    defer allocator.free(decoded);
-    // Verify round-trip produces non-empty output
-    try testing.expect(decoded.len > 0);
+    try expectRoundTripOrRefused(KoreanEncoding.EUCKR, "안녕하세요");
 }
 
 // ============================================================================
@@ -479,25 +439,12 @@ test "Big5 decode ASCII" {
 }
 
 test "Big5 decode Traditional Chinese" {
-    const allocator = testing.allocator;
-
-    // Traditional Chinese "中文" in Big5
-    // Note: Requires complete Big5 character tables
-    const chinese_bytes = [_]u8{ 0xA4, 0xA4, 0xA4, 0xE5 };
-    const result = try Big5Encoding.Big5.decode(allocator, &chinese_bytes);
-    defer allocator.free(result);
-    // Verify output is valid UTF-8 (may be replacement chars if unmapped)
-    try testing.expect(result.len > 0);
+    // 中 = 0xA4A4, 文 = 0xA4E5
+    try expectDecodedOrRefused(Big5Encoding.Big5, &.{ 0xA4, 0xA4, 0xA4, 0xE5 }, "中文");
 }
 
 test "Big5 encode" {
-    const allocator = testing.allocator;
-
-    // Note: Requires reverse lookup tables
-    const result = try Big5Encoding.Big5.encode(allocator, "中文");
-    defer allocator.free(result);
-    // Verify output is non-empty
-    try testing.expect(result.len > 0);
+    try expectEncodedOrRefused(Big5Encoding.Big5, "中文", &.{ 0xA4, 0xA4, 0xA4, 0xE5 });
 }
 
 test "Big5-HKSCS decode" {
@@ -516,16 +463,7 @@ test "Big5-HKSCS decode" {
 }
 
 test "Big5 round-trip" {
-    const allocator = testing.allocator;
-
-    // Note: Full round-trip requires complete Big5 tables
-    const original = "繁體中文測試";
-    const encoded = try Big5Encoding.Big5.encode(allocator, original);
-    defer allocator.free(encoded);
-    const decoded = try Big5Encoding.Big5.decode(allocator, encoded);
-    defer allocator.free(decoded);
-    // Verify round-trip produces non-empty output
-    try testing.expect(decoded.len > 0);
+    try expectRoundTripOrRefused(Big5Encoding.Big5, "繁體中文測試");
 }
 
 // ============================================================================
@@ -633,21 +571,131 @@ test "Large text encoding/decoding" {
 
 test "Repeated round-trips maintain integrity" {
     const allocator = testing.allocator;
-
-    // Test that multiple encode/decode cycles complete without error
-    // Note: Full data integrity requires complete character tables
-    var current = try allocator.dupe(u8, "Hello 世界 こんにちは");
+    // Each cycle either reproduces the input exactly or refuses it.
+    const original = "Hello \u{A5}\u{1F600} 世界 こんにちは";
+    var current = try allocator.dupe(u8, original);
     defer allocator.free(current);
-
-    // This tests the GB18030 codec which supports all Unicode
     for (0..5) |_| {
-        const encoded = try ChineseEncoding.GB18030.encode(allocator, current);
+        const encoded = ChineseEncoding.GB18030.encode(allocator, current) catch |err| {
+            try testing.expectEqual(error.UnmappableCharacter, err);
+            return;
+        };
         defer allocator.free(encoded);
         const decoded = try ChineseEncoding.GB18030.decode(allocator, encoded);
         allocator.free(current);
         current = decoded;
+        try testing.expectEqualStrings(original, current);
     }
+}
 
-    // Verify final output is non-empty
-    try testing.expect(current.len > 0);
+// Correct-or-refuse: a codec either produces the exact right answer or an
+// explicit error. Never a wrong answer, never a silent '?' or U+FFFD.
+fn expectDecodedOrRefused(enc: anytype, bytes: []const u8, expected: []const u8) !void {
+    const allocator = testing.allocator;
+    if (enc.decode(allocator, bytes)) |out| {
+        defer allocator.free(out);
+        try testing.expectEqualStrings(expected, out);
+    } else |err| try testing.expectEqual(error.InvalidSequence, err);
+}
+
+fn expectEncodedOrRefused(enc: anytype, text: []const u8, expected: []const u8) !void {
+    const allocator = testing.allocator;
+    if (enc.encode(allocator, text)) |out| {
+        defer allocator.free(out);
+        try testing.expectEqualSlices(u8, expected, out);
+    } else |err| try testing.expectEqual(error.UnmappableCharacter, err);
+}
+
+fn expectRoundTripOrRefused(enc: anytype, text: []const u8) !void {
+    const allocator = testing.allocator;
+    const encoded = enc.encode(allocator, text) catch |err| {
+        try testing.expectEqual(error.UnmappableCharacter, err);
+        return;
+    };
+    defer allocator.free(encoded);
+    const decoded = try enc.decode(allocator, encoded);
+    defer allocator.free(decoded);
+    try testing.expectEqualStrings(text, decoded);
+}
+
+test "legacy encoders never write '?' silently (FREYA-1941)" {
+    const allocator = testing.allocator;
+    const emoji = "a\u{1F600}b";
+    try testing.expectError(error.UnmappableCharacter, CodePage.CP1252.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, ISO8859.Latin1.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, JapaneseEncoding.ShiftJIS.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, JapaneseEncoding.EUCJP.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, KoreanEncoding.EUCKR.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, KoreanEncoding.CP949.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, Big5Encoding.Big5.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, Big5Encoding.Big5HKSCS.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, ChineseEncoding.GB2312.encode(allocator, emoji));
+    try testing.expectError(error.UnmappableCharacter, ChineseEncoding.GBK.encode(allocator, emoji));
+    // GB18030 encodes every scalar value with a four-byte form.
+    const gb = try ChineseEncoding.GB18030.encode(allocator, emoji);
+    defer allocator.free(gb);
+    try testing.expectEqualSlices(u8, &.{ 'a', 0x94, 0x39, 0xFC, 0x36, 'b' }, gb);
+    // U+E5E5 has no GB18030 mapping (WHATWG): refused, not guessed.
+    try testing.expectError(error.UnmappableCharacter, ChineseEncoding.GB18030.encode(allocator, "\u{E5E5}"));
+
+    // Replacement is explicit opt-in, and only with an ASCII byte.
+    const r = try CodePage.CP1252.encodeWithReplacement(allocator, emoji, '?');
+    defer allocator.free(r);
+    try testing.expectEqualStrings("a?b", r);
+    const k = try KoreanEncoding.EUCKR.encodeWithReplacement(allocator, emoji, '*');
+    defer allocator.free(k);
+    try testing.expectEqualStrings("a*b", k);
+    try testing.expectError(error.InvalidReplacement, ISO8859.Latin1.encodeWithReplacement(allocator, emoji, 0xBF));
+}
+
+test "legacy decoders refuse undefined bytes unless replacement is requested" {
+    const allocator = testing.allocator;
+    // 0x81 is undefined in Windows-1252.
+    try testing.expectError(error.InvalidSequence, CodePage.CP1252.decode(allocator, "a\x81b"));
+    const r = try CodePage.CP1252.decodeWithReplacement(allocator, "a\x81b");
+    defer allocator.free(r);
+    try testing.expectEqualStrings("a\u{FFFD}b", r);
+    // NUL is a defined byte and decodes to NUL (it used to become U+FFFD).
+    const nul = try CodePage.CP1252.decode(allocator, "a\x00b");
+    defer allocator.free(nul);
+    try testing.expectEqualStrings("a\x00b", nul);
+    // Truncated or malformed multi-byte sequences.
+    try testing.expectError(error.InvalidSequence, JapaneseEncoding.ShiftJIS.decode(allocator, "\x82"));
+    try testing.expectError(error.InvalidSequence, KoreanEncoding.EUCKR.decode(allocator, "\xB0"));
+    try testing.expectError(error.InvalidSequence, Big5Encoding.Big5.decode(allocator, "\xA4"));
+    try testing.expectError(error.InvalidSequence, ChineseEncoding.GB18030.decode(allocator, "\x84\x31\xA5\x30"));
+    // Encoders refuse malformed UTF-8.
+    try testing.expectError(error.InvalidUtf8, ChineseEncoding.GBK.encode(allocator, "a\xC3"));
+    try testing.expectError(error.InvalidUtf8, JapaneseEncoding.EUCJP.encode(allocator, "\xFF"));
+}
+
+test "U+FFFD is never encoded through an empty table slot (review !43)" {
+    const allocator = testing.allocator;
+    const r = "\u{FFFD}";
+    try testing.expectError(error.UnmappableCharacter, CodePage.CP1252.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, CodePage.CP437.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, ISO8859.Latin3.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, JapaneseEncoding.ShiftJIS.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, JapaneseEncoding.EUCJP.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, KoreanEncoding.EUCKR.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, KoreanEncoding.CP949.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, Big5Encoding.Big5.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, Big5Encoding.Big5HKSCS.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, ChineseEncoding.GB2312.encode(allocator, r));
+    try testing.expectError(error.UnmappableCharacter, ChineseEncoding.GBK.encode(allocator, r));
+    // GB18030 maps every scalar value, U+FFFD included (pointer 39417).
+    try expectEncodedOrRefused(ChineseEncoding.GB18030, r, &.{ 0x84, 0x31, 0xA4, 0x37 });
+    try expectRoundTripOrRefused(ChineseEncoding.GB18030, "a\u{FFFD}b");
+    // The 0x81AD Shift_JIS slot that used to come back from encoding U+FFFD
+    // is refused by the strict decoder, so the pair stays consistent.
+    try testing.expectError(error.InvalidSequence, JapaneseEncoding.ShiftJIS.decode(allocator, "\x81\xAD"));
+}
+
+test "a directly built Mode cannot write a non-ASCII replacement (review !43)" {
+    const allocator = testing.allocator;
+    const legacy_errors = strings.legacy_encoding_errors;
+    const bad: legacy_errors.Mode = .{ .replacement = 0x80 };
+    try testing.expectError(error.InvalidReplacement, ISO8859.Latin1.encodeMode(allocator, "\u{20AC}", bad));
+    try testing.expectError(error.InvalidReplacement, CodePage.CP1252.encodeMode(allocator, "\u{1F600}", bad));
+    try testing.expectError(error.InvalidReplacement, KoreanEncoding.EUCKR.encodeMode(allocator, "\u{1F600}", bad));
 }

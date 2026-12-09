@@ -18,9 +18,9 @@ repos:
       # Formatting
   - id: trailing-whitespace
     args: [--markdown-linebreak-ext=md]
-    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/)
+    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/|tests/ucd/)
   - id: end-of-file-fixer
-    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/|.*\.bin$|.*\.der$|.*\.pem$)
+    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/|tests/ucd/|.*\.bin$|.*\.der$|.*\.pem$)
   - id: mixed-line-ending
     args: [--fix=lf]
     exclude: ^(vendor/|dist/|zig-out/)
@@ -117,7 +117,7 @@ repos:
     entry: bash scripts/hook-env.sh zig fmt --check
     language: system
     files: \.zig$
-    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/)
+    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/|tests/ucd/)
     pass_filenames: false
     args: [src/, build.zig, tests/, tools/, benchmarks/, examples/]
     stages: [pre-commit, pre-push]
@@ -128,7 +128,7 @@ repos:
     entry: bash scripts/hook-env.sh zig build
     language: system
     files: \.(zig|zon)$
-    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/)
+    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/|tests/ucd/)
     pass_filenames: false
     stages: [pre-push]
 
@@ -138,7 +138,7 @@ repos:
     entry: bash scripts/hook-env.sh zig build test
     language: system
     files: \.(zig|zon)$
-    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/)
+    exclude: ^(vendor/|dist/|zig-out/|\.zig-cache/|tests/ucd/)
     pass_filenames: false
     stages: [pre-push]      # Only on push, may be slow
 

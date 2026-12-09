@@ -210,7 +210,7 @@ fn utf8Field(field: []const u8, buf: []u8) ![]u8 {
     return buf[0..n];
 }
 
-test "UAX #15: NormalizationTest.txt passes completely (all forms, normalize + isNormalized)" {
+test "UAX #15: NormalizationTest.txt passes completely (all forms, normalize + isNormalized + normalizeInto)" {
     const N = s.normalization;
     const forms = [_]s.types.NormalizationForm{ .nfc, .nfd, .nfkc, .nfkd };
     // For each form: which column each of c1..c5 must normalize to (0-based).
@@ -243,7 +243,9 @@ test "UAX #15: NormalizationTest.txt passes completely (all forms, normalize + i
                 const want = cols[want_idx[fi][ci]];
                 const got = try N.normalize(testing.allocator, cols[ci], form);
                 defer testing.allocator.free(got);
-                if (!std.mem.eql(u8, got, want) or !N.isNormalized(want, form)) line_ok = false;
+                var ob: [512]u8 = undefined;
+                const got2 = try N.normalizeInto(cols[ci], form, &ob);
+                if (!std.mem.eql(u8, got, want) or !std.mem.eql(u8, got2, want) or !N.isNormalized(want, form)) line_ok = false;
             }
         }
         if (!line_ok) {
@@ -263,10 +265,30 @@ test "UAX #15: NormalizationTest.txt passes completely (all forms, normalize + i
         var e: [4]u8 = undefined;
         const x = e[0..try std.unicode.utf8Encode(cp, &e)];
         for (forms) |form| {
-            const y = try N.normalize(testing.allocator, x, form);
-            defer testing.allocator.free(y);
+            var ob: [64]u8 = undefined;
+            const y = try N.normalizeInto(x, form, &ob);
             if (!std.mem.eql(u8, x, y)) bad += 1;
         }
     }
     try testing.expectEqual(@as(usize, 0), bad);
+}
+
+test "toNFKC_Casefold: NFC(NFKC_CF(NFD(x))) for identifiers" {
+    const a = testing.allocator;
+    const cases = [_][2][]const u8{
+        .{ "ADMIN", "admin" },
+        .{ "\u{FF21}\u{FF24}\u{FF2D}\u{FF29}\u{FF2E}", "admin" }, // fullwidth
+        .{ "ad\u{200B}min", "admin" }, // ZWSP removed
+        .{ "Stra\u{00DF}e", "strasse" },
+        .{ "Cafe\u{0301}", "caf\u{00E9}" }, // composed
+        .{ "\u{212B}", "\u{00E5}" }, // Angstrom sign
+        .{ "\u{2167}", "viii" }, // Roman numeral eight
+        .{ "\u{FF0F}etc", "/etc" }, // fullwidth solidus becomes '/'
+    };
+    for (cases) |c| {
+        const got = try s.normalization.toNfkcCasefold(a, c[0]);
+        defer a.free(got);
+        try testing.expectEqualStrings(c[1], got);
+    }
+    try testing.expectError(error.InvalidUtf8, s.normalization.toNfkcCasefold(a, "\xC0\xAF"));
 }

@@ -9,7 +9,7 @@
 //! - NFKD: Compatibility Decomposition
 //! - NFKC: Compatibility Decomposition + Canonical Composition
 //!
-//! Uses generated Unicode Character Database tables for full Unicode 15.1 support.
+//! Uses generated Unicode Character Database tables for full Unicode 17.0 support.
 //!
 //! Internal helpers are split across sub-modules to keep file sizes manageable:
 //! - `norm_decompose.zig`: canonical and compatibility decomposition
@@ -31,6 +31,8 @@ const ucd_nfkc_qc = @import("ucd_nfkc_qc");
 // Sub-modules
 const norm_decompose = @import("norm_decompose.zig");
 const norm_compose = @import("norm_compose.zig");
+const nf = @import("nf_engine.zig");
+const case_mod = @import("case");
 
 pub const Codepoint = types.Codepoint;
 pub const NormalizationForm = types.NormalizationForm;
@@ -40,7 +42,7 @@ pub const StringError = types.StringError;
 pub const CombiningClass = ucd_ccc.CombiningClass;
 
 /// Gets the Canonical Combining Class for a code point.
-/// Uses generated Unicode 15.1 tables for complete coverage.
+/// Uses generated Unicode 17.0 tables for complete coverage.
 pub fn getCombiningClass(cp: Codepoint) CombiningClass {
     return norm_compose.getCombiningClass(cp);
 }
@@ -59,62 +61,58 @@ pub fn isStarter(cp: Codepoint) bool {
 /// For NFD and NFKD, checks that no code point has a canonical (or compatibility)
 /// decomposition, and that combining marks are in canonical order (CCC monotonicity).
 pub fn isNormalized(utf8: []const u8, form: NormalizationForm) bool {
-    var iter = types.strict_utf8.Iterator.init(utf8) catch return false;
-    var last_ccc: CombiningClass = 0;
+    // Allocation-free: run the engine and compare its output against the
+    // input as it streams. Fails closed (false) on malformed UTF-8 or a
+    // segment longer than the window.
+    var sink: nf.CompareSink = .{ .expect = utf8 };
+    var window: [nf_window]u21 = undefined;
+    var e = nf.Engine(nf.CompareSink).init(&sink, &window, isCompat(form), isCompose(form));
+    e.feedUtf8(utf8) catch return false;
+    e.finish() catch return false;
+    return sink.pos == utf8.len;
+}
 
-    while (iter.next()) |cp| {
-        const current_ccc = getCombiningClass(cp);
+/// Window (segment) capacity for the allocation-free entry points. UAX #15
+/// Stream-Safe Text Format bounds a segment to 31 code points; this allows
+/// 4x that before refusing with error.SegmentTooLong.
+pub const nf_window = 128;
 
-        // Check canonical ordering: combining marks must be in non-decreasing CCC order
-        if (current_ccc != 0 and last_ccc > current_ccc) {
-            return false;
-        }
+/// Errors from `normalizeInto`.
+pub const NormalizeIntoError = error{ InvalidUtf8, NoSpaceLeft, SegmentTooLong };
 
-        // Form-specific checks
-        switch (form) {
-            .nfc => {
-                const qc = ucd_nfc_qc.getNfcQc(cp);
-                if (qc == 1) return false; // No
-                if (qc == 2) return false; // Maybe — conservative: treat as not normalized
-            },
-            .nfkc => {
-                const qc = ucd_nfkc_qc.getNfkcQc(cp);
-                if (qc == 1) return false; // No
-                if (qc == 2) return false; // Maybe — conservative: treat as not normalized
-            },
-            .nfd, .nfkd => {
-                // For NFD/NFKD: if a character has a decomposition (canonical or
-                // compatibility), the string is not in decomposed form.
-                if (form == .nfkd) {
-                    // Check compatibility decomposition table
-                    var compat_buf: [18]Codepoint = undefined;
-                    if (norm_decompose.getCompatibilityDecomposition(cp, &compat_buf) != null) {
-                        return false;
-                    }
-                }
-                // Check canonical decomposition: if the UCD table has a
-                // decomposition for this codepoint, it is not fully decomposed.
-                if (ucd_decomp.getDecomposition(cp)) |decomp_result| {
-                    if (decomp_result.len != 1 or decomp_result[0] != cp) {
-                        return false;
-                    }
-                }
-                // Hangul syllables always have an algorithmic decomposition
-                if (cp >= 0xAC00 and cp <= 0xD7A3) {
-                    return false;
-                }
-            },
-        }
+fn isCompat(form: NormalizationForm) bool {
+    return form == .nfkc or form == .nfkd;
+}
 
-        last_ccc = if (current_ccc != 0) current_ccc else 0;
-    }
+fn isCompose(form: NormalizationForm) bool {
+    return form == .nfc or form == .nfkc;
+}
 
-    return true;
+/// Normalizes `utf8` into `out` without allocating. Refuses malformed UTF-8
+/// (error.InvalidUtf8), returns error.NoSpaceLeft if `out` is too small, and
+/// error.SegmentTooLong if more than `nf_window` non-starters follow one
+/// starter (never a silently different result).
+pub fn normalizeInto(utf8: []const u8, form: NormalizationForm, out: []u8) NormalizeIntoError![]u8 {
+    var sink: nf.SliceSink = .{ .out = out };
+    var window: [nf_window]u21 = undefined;
+    var e = nf.Engine(nf.SliceSink).init(&sink, &window, isCompat(form), isCompose(form));
+    e.feedUtf8(utf8) catch |err| return narrow(err);
+    e.finish() catch |err| return narrow(err);
+    return out[0..sink.len];
+}
+
+fn narrow(err: nf.Error) NormalizeIntoError {
+    return switch (err) {
+        error.InvalidUtf8 => error.InvalidUtf8,
+        error.NoSpaceLeft => error.NoSpaceLeft,
+        error.SegmentTooLong => error.SegmentTooLong,
+        error.Mismatch => unreachable, // only CompareSink reports Mismatch
+    };
 }
 
 /// Decomposes a code point (canonical decomposition)
 /// Returns the decomposition or the original code point if no decomposition exists.
-/// Uses generated Unicode 15.1 tables for complete coverage.
+/// Uses generated Unicode 17.0 tables for complete coverage.
 pub fn decompose(cp: Codepoint, buf: []Codepoint) []Codepoint {
     return norm_decompose.decomposeWithCompat(cp, buf, false);
 }
@@ -125,114 +123,73 @@ pub fn decomposeWithCompat(cp: Codepoint, buf: []Codepoint, use_compat: bool) []
 }
 
 /// Looks up a primary composite for a (starter, combiner) pair
-/// Uses generated Unicode 15.1 tables for complete coverage.
+/// Uses generated Unicode 17.0 tables for complete coverage.
 /// Returns null if no composite exists
 pub fn getComposite(starter: Codepoint, combiner: Codepoint) ?Codepoint {
     return norm_compose.getComposite(starter, combiner);
 }
 
-/// Normalizes a UTF-8 string to the specified form using an allocator.
-///
-/// Uses a streaming approach with bounded memory: codepoints are processed in
-/// windows delimited by starters (CCC=0). Each window is sorted, optionally
-/// composed, and flushed to the output before the next window begins. A
-/// fixed-size stack buffer handles the common case; dynamic allocation is used
-/// only for exceptionally long combining sequences.
-pub fn normalize(allocator: std.mem.Allocator, utf8: []const u8, form: NormalizationForm) ![]u8 {
-    // ASCII fast-path: ASCII text is always in all normalization forms.
-    // This avoids the full decompose-sort-compose pipeline for pure ASCII,
-    // which is the common case for many workloads.
-    if (simd.isAllAscii(utf8)) {
-        const copy = try allocator.alloc(u8, utf8.len);
-        @memcpy(copy, utf8);
-        return copy;
-    }
-
-    const should_compose = (form == .nfc or form == .nfkc);
-    const use_compat = (form == .nfkc or form == .nfkd);
-
-    // Output buffer -- only the final UTF-8 result is accumulated here.
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-    // Pre-allocate to avoid repeated reallocations during encoding.
-    try result.ensureTotalCapacity(allocator, utf8.len);
-
-    // Fixed-size window buffer for the current starter + combining sequence.
-    var window_buf: [norm_compose.WINDOW_BUF_SIZE]Codepoint = undefined;
-    var window_len: usize = 0;
-
-    // Dynamic fallback for exceptionally long CCC sequences.
-    var overflow: std.ArrayList(Codepoint) = .empty;
-    defer overflow.deinit(allocator);
-    var using_overflow = false;
-
-    // Normalization bomb protection: track decomposed codepoint count vs input bytes.
-    var total_codepoints: usize = 0;
-
-    var iter = try types.strict_utf8.Iterator.init(utf8);
-    var decomp_buf: [18]Codepoint = undefined; // Max decomposition length
-
-    while (iter.next()) |cp| {
-        const decomposed = norm_decompose.decomposeWithCompat(cp, &decomp_buf, use_compat);
-
-        for (decomposed) |dcp| {
-            total_codepoints += 1;
-
-            // Normalization bomb protection: reject inputs where decomposition
-            // causes excessive expansion.
-            if (total_codepoints > utf8.len * norm_compose.MAX_EXPANSION_RATIO) {
-                return error.OutputTooLarge;
-            }
-
-            const dcp_ccc = norm_compose.getCombiningClass(dcp);
-
-            // If this is a starter and we already have content in the window,
-            // flush the previous window before starting a new one.
-            if (dcp_ccc == 0 and (window_len > 0 or using_overflow)) {
-                var new_carry: ?Codepoint = null;
-                if (using_overflow) {
-                    try norm_compose.flushWindow(overflow.items, should_compose, !should_compose, &result, allocator, &new_carry);
-                    overflow.clearRetainingCapacity();
-                    using_overflow = false;
-                } else {
-                    try norm_compose.flushWindow(window_buf[0..window_len], should_compose, !should_compose, &result, allocator, &new_carry);
-                }
-                window_len = 0;
-
-                // When composing, carry the last codepoint into the next window
-                // so consecutive starters can compose (e.g. Hangul Jamo L+V->LV).
-                if (new_carry) |c| {
-                    window_buf[0] = c;
-                    window_len = 1;
-                }
-            }
-
-            // Append the decomposed codepoint to the current window.
-            if (using_overflow) {
-                try overflow.append(allocator, dcp);
-            } else if (window_len < norm_compose.WINDOW_BUF_SIZE) {
-                window_buf[window_len] = dcp;
-                window_len += 1;
-            } else {
-                // Fixed buffer exhausted -- move to dynamic allocation for this window.
-                try overflow.ensureTotalCapacity(allocator, norm_compose.WINDOW_BUF_SIZE + 16);
-                try overflow.appendSlice(allocator, window_buf[0..window_len]);
-                try overflow.append(allocator, dcp);
-                window_len = 0;
-                using_overflow = true;
-            }
+/// toNFKC_Casefold(X) = NFC(NFKC_CF(NFD(X))) (Unicode 3.13, D145). This is the
+/// identifier-comparison form: compatibility-folded, case-folded, with
+/// default ignorables removed. Refuses malformed UTF-8.
+pub fn toNfkcCasefold(allocator: std.mem.Allocator, utf8: []const u8) ![]u8 {
+    const nfd = try normalize(allocator, utf8, .nfd);
+    defer allocator.free(nfd);
+    var mapped: std.ArrayList(u8) = .empty;
+    defer mapped.deinit(allocator);
+    var it = types.strict_utf8.Iterator.init(nfd) catch unreachable; // NFD output is valid
+    var one: [1]Codepoint = undefined;
+    var eb: [4]u8 = undefined;
+    while (it.next()) |cp| {
+        for (case_mod.nfkcCasefoldMapping(cp, &one)) |m| {
+            try mapped.appendSlice(allocator, codepoint_mod.encodeUtf8(m, &eb));
         }
     }
+    return normalize(allocator, mapped.items, .nfc);
+}
 
-    // Flush the final window -- emit everything (emit_last=true).
-    var final_carry: ?Codepoint = null;
-    if (using_overflow) {
-        try norm_compose.flushWindow(overflow.items, should_compose, true, &result, allocator, &final_carry);
-    } else if (window_len > 0) {
-        try norm_compose.flushWindow(window_buf[0..window_len], should_compose, true, &result, allocator, &final_carry);
+/// Normalizes `utf8` to `form` (UAX #15), allocating the result. Refuses
+/// malformed UTF-8 with error.InvalidUtf8. Segments of any length are
+/// handled: the window is sized from the input.
+pub fn normalize(allocator: std.mem.Allocator, utf8: []const u8, form: NormalizationForm) ![]u8 {
+    try types.strict_utf8.validate(utf8);
+    if (simd.isAllAscii(utf8)) return allocator.dupe(u8, utf8);
+
+    // Start with a small window and output buffer; grow only when needed.
+    // A segment never exceeds the fully decomposed input (each code point
+    // expands to at most 18, U+FDFA), and UTF-8 output grows at most 11x.
+    const max_window = utf8.len * 18 + 1;
+    const max_cap = utf8.len * 11 + 16;
+    var win_len: usize = @min(nf_window, max_window);
+    var cap: usize = @min(utf8.len * 3 + 16, max_cap);
+    while (true) {
+        const window = try allocator.alloc(u21, win_len);
+        defer allocator.free(window);
+        const out = try allocator.alloc(u8, cap);
+        var sink: nf.SliceSink = .{ .out = out };
+        var e = nf.Engine(nf.SliceSink).init(&sink, window, isCompat(form), isCompose(form));
+        const failed: ?nf.Error = blk: {
+            e.feedUtf8(utf8) catch |err| break :blk err;
+            e.finish() catch |err| break :blk err;
+            break :blk null;
+        };
+        if (failed) |err| {
+            allocator.free(out);
+            switch (err) {
+                error.NoSpaceLeft => if (cap < max_cap) {
+                    cap = max_cap;
+                    continue;
+                },
+                error.SegmentTooLong => if (win_len < max_window) {
+                    win_len = @min(win_len * 8, max_window);
+                    continue;
+                },
+                else => {},
+            }
+            return narrow(err);
+        }
+        return allocator.realloc(out, sink.len);
     }
-
-    return result.toOwnedSlice(allocator);
 }
 
 // ============================================================================
@@ -783,4 +740,82 @@ test "streaming: Hangul decomposition and composition windows" {
     defer testing.allocator.free(nfd);
     // U+1100 = E1 84 80, U+1161 = E1 85 A1
     try testing.expectEqualSlices(u8, "\xE1\x84\x80\xE1\x85\xA1", nfd);
+}
+
+test {
+    // Keep the helper files' own tests in the run now that the streaming
+    // engine no longer references every helper.
+    _ = norm_compose;
+    _ = norm_decompose;
+    _ = nf;
+}
+
+/// Path-syntax counts used by `introducesPathSyntax`.
+pub const PathSyntax = struct {
+    solidus: usize = 0,
+    nul: usize = 0,
+    dot_dot: usize = 0,
+
+    pub fn of(bytes: []const u8) PathSyntax {
+        var r: PathSyntax = .{};
+        for (bytes, 0..) |b, i| switch (b) {
+            '/' => r.solidus += 1,
+            0 => r.nul += 1,
+            '.' => if (i + 1 < bytes.len and bytes[i + 1] == '.') {
+                r.dot_dot += 1;
+            },
+            else => {},
+        };
+        return r;
+    }
+
+    /// True if `after` has more of any construct than `before`.
+    pub fn grew(before: PathSyntax, after: PathSyntax) bool {
+        return after.solidus > before.solidus or after.nul > before.nul or after.dot_dot > before.dot_dot;
+    }
+};
+
+/// True if `normalized` (the output of a normalization or case fold of
+/// `original`) contains a '/', NUL or ".." that `original` did not. A
+/// caller that validates names must check the *normalized* form, and must
+/// refuse when this returns true: e.g. U+FF0F FULLWIDTH SOLIDUS becomes '/'
+/// and U+2025 TWO DOT LEADER becomes ".." under NFKC and NFKC_Casefold.
+pub fn introducesPathSyntax(original: []const u8, normalized: []const u8) bool {
+    return PathSyntax.grew(PathSyntax.of(original), PathSyntax.of(normalized));
+}
+
+test "introducesPathSyntax: compatibility characters that become path syntax" {
+    const a = std.testing.allocator;
+    const cases = [_]struct { in: []const u8, form: ?NormalizationForm, hazard: bool }{
+        .{ .in = "etc\u{FF0F}passwd", .form = .nfkc, .hazard = true }, // fullwidth solidus
+        .{ .in = "\u{2025}", .form = .nfkc, .hazard = true }, // two dot leader -> ".."
+        .{ .in = "\u{FF0E}\u{FF0E}", .form = .nfkc, .hazard = true }, // fullwidth full stops
+        .{ .in = ".\u{2024}", .form = .nfkc, .hazard = true }, // "." + one dot leader
+        .{ .in = "\u{FF0F}", .form = null, .hazard = true }, // toNFKC_Casefold
+        .{ .in = "\u{FF0F}", .form = .nfc, .hazard = false }, // canonical forms keep it
+        .{ .in = "\u{2215}", .form = .nfkc, .hazard = false }, // division slash is not '/'
+        .{ .in = "a/b", .form = .nfkc, .hazard = false }, // already present, not introduced
+        .{ .in = "caf\u{00E9}", .form = null, .hazard = false },
+    };
+    for (cases) |c| {
+        const out = if (c.form) |f| try normalize(a, c.in, f) else try toNfkcCasefold(a, c.in);
+        defer a.free(out);
+        try std.testing.expectEqual(c.hazard, introducesPathSyntax(c.in, out));
+    }
+}
+
+test "no scalar value normalizes or casefolds to NUL" {
+    const a = std.testing.allocator;
+    var cp: u21 = 1;
+    while (cp <= 0x10FFFF) : (cp += 1) {
+        if (cp >= 0xD800 and cp <= 0xDFFF) continue;
+        var e: [4]u8 = undefined;
+        const x = e[0..try std.unicode.utf8Encode(cp, &e)];
+        const f = try toNfkcCasefold(a, x);
+        defer a.free(f);
+        try std.testing.expect(std.mem.indexOfScalar(u8, f, 0) == null);
+        var ob: [128]u8 = undefined;
+        const k = try normalizeInto(x, .nfkc, &ob);
+        try std.testing.expect(std.mem.indexOfScalar(u8, k, 0) == null);
+    }
 }

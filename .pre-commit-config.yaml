@@ -40,7 +40,7 @@ repos:
     exclude: ^(certs/|test.*certs/|.*test.*\.pem$|tests/|src/tests/|docker/zig-packages/)
   - id: check-added-large-files
     args: [--maxkb=1024]
-    exclude: ^(vendor/|dist/)
+    exclude: ^(vendor/|dist/|tests/ucd/)
 
       # Git hygiene
   - id: check-merge-conflict

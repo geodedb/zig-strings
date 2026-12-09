@@ -93,9 +93,20 @@ fn isCompose(form: NormalizationForm) bool {
 /// error.SegmentTooLong if more than `nf_window` non-starters follow one
 /// starter (never a silently different result).
 pub fn normalizeInto(utf8: []const u8, form: NormalizationForm, out: []u8) NormalizeIntoError![]u8 {
-    var sink: nf.SliceSink = .{ .out = out };
     var window: [nf_window]u21 = undefined;
-    var e = nf.Engine(nf.SliceSink).init(&sink, &window, isCompat(form), isCompose(form));
+    return normalizeIntoWindow(utf8, form, out, &window);
+}
+
+/// Unicode version of the normalization data (e.g. "17.0.0").
+pub const unicode_version = nf.unicode_version;
+
+/// Like `normalizeInto`, with a caller-provided segment window. A segment
+/// (a starter plus the non-starters after it) longer than `window.len`
+/// code points returns error.SegmentTooLong. This lets a caller keep a
+/// fixed, documented bound (and its exact refusal behaviour).
+pub fn normalizeIntoWindow(utf8: []const u8, form: NormalizationForm, out: []u8, window: []u21) NormalizeIntoError![]u8 {
+    var sink: nf.SliceSink = .{ .out = out };
+    var e = nf.Engine(nf.SliceSink).init(&sink, window, isCompat(form), isCompose(form));
     e.feedUtf8(utf8) catch |err| return narrow(err);
     e.finish() catch |err| return narrow(err);
     return out[0..sink.len];
@@ -818,4 +829,17 @@ test "no scalar value normalizes or casefolds to NUL" {
         const k = try normalizeInto(x, .nfkc, &ob);
         try std.testing.expect(std.mem.indexOfScalar(u8, k, 0) == null);
     }
+}
+
+test "normalizeIntoWindow: the window bounds a segment exactly" {
+    var win: [4]u21 = undefined;
+    var out: [64]u8 = undefined;
+    // starter + 3 marks fills a 4-entry window
+    const ok = "a\u{0316}\u{0317}\u{0318}";
+    try std.testing.expectEqualStrings(ok, try normalizeIntoWindow(ok, .nfkc, &out, &win));
+    // starter + 4 marks does not fit
+    try std.testing.expectError(error.SegmentTooLong, normalizeIntoWindow("a\u{0316}\u{0317}\u{0318}\u{0319}", .nfkc, &out, &win));
+    // marks with no starter count against the window too
+    try std.testing.expectError(error.SegmentTooLong, normalizeIntoWindow("\u{0316}\u{0317}\u{0318}\u{0319}\u{031A}", .nfd, &out, &win));
+    try std.testing.expectEqualStrings("17.0.0", unicode_version);
 }

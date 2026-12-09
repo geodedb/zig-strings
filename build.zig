@@ -159,6 +159,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const ucd_grapheme_break_mod = addLibModule(b, target, optimize, "ucd_grapheme_break", "src/unicode/data/grapheme_break.zig", &.{});
+    const ucd_incb_mod = addLibModule(b, target, optimize, "ucd_incb", "src/unicode/data/incb.zig", &.{});
 
     // Wire generated UCD General Category table into categories module
     categories_mod.addImport("ucd_general_category", ucd_general_category_mod);
@@ -181,6 +182,7 @@ pub fn build(b: *std.Build) void {
     });
     // Wire generated UCD Grapheme Break table into grapheme module
     grapheme_mod.addImport("ucd_grapheme_break", ucd_grapheme_break_mod);
+    grapheme_mod.addImport("ucd_incb", ucd_incb_mod);
 
     const word_mod = addLibModule(b, target, optimize, "word", "src/unicode/word.zig", &.{
         .{ .name = "types", .module = types_mod },
@@ -624,6 +626,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "codepoint", .module = codepoint_mod },
         .{ .name = "categories", .module = categories_mod },
         .{ .name = "ucd_grapheme_break", .module = ucd_grapheme_break_mod },
+        .{ .name = "ucd_incb", .module = ucd_incb_mod },
     })).step);
     test_unicode_step.dependOn(&b.addRunArtifact(addLibTest(b, target, optimize, "src/unicode/case.zig", &.{
         .{ .name = "types", .module = types_mod },

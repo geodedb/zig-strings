@@ -32,7 +32,7 @@ pub fn isScriptHomogeneous(text: []const u8, script: Script) bool {
 
 /// Gets all scripts present in a string (excluding Common and Inherited)
 pub fn detectScripts(allocator: std.mem.Allocator, text: []const u8) ![]Script {
-    var scripts: std.AutoHashMap(Script, void) = .empty;
+    var scripts: std.AutoHashMapUnmanaged(Script, void) = .empty;
     defer scripts.deinit(allocator);
 
     var iter = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };

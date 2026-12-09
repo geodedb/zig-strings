@@ -97,6 +97,18 @@ pub const case = @import("case");
 /// Unicode Collation Algorithm (UTS #10)
 pub const collation = @import("collation");
 
+/// Script property (UAX #24)
+pub const scripts = @import("scripts");
+
+/// Line breaking (UAX #14)
+pub const line_break = @import("line_break");
+
+/// Bidirectional class queries and bidi-control detection
+pub const bidi = @import("bidi");
+
+/// Identifier syntax (UAX #31)
+pub const identifier = @import("identifier");
+
 // ============================================================
 // Encoding Utilities
 // ============================================================

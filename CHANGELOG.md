@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-21
+
+### Changed
+
+- Align thread-pool v0.2.12 for Geode (SONNY-6477).
+
 ## [0.7.0] - 2026-12-09
 
 Unicode Bidirectional Algorithm (UAX #9) and IDNA (UTS #46) (FREYA-1942).
